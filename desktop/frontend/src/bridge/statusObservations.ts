@@ -80,7 +80,7 @@ export class StatusObservations {
       if (revision === this.revisions[key]) {
         this.set(key, { phase: 'observed', value, receivedAt: Date.now(), reason: null })
         if (key === 'shell' && ((value as ShellStatus).runtime !== 'Available' || (value as ShellStatus).credential !== 'Ready')) {
-          if (this.state.startup.value?.canQueryStorage) this.invalidate(['startup'], '连接检查未通过，启动观察需要重新核对。')
+          if (this.state.startup.phase === 'checking' || this.state.startup.value?.canQueryStorage) this.invalidate(['startup'], '连接检查未通过，启动观察需要重新核对。')
           this.invalidate(['storage', 'model', 'index'], 'Runtime 或原生认证尚未确认，请先核对连接。')
         }
         if (key === 'startup' && !(value as StorageStartupStatus).canQueryStorage)

@@ -34,6 +34,17 @@ it('invalidates connection evidence on native changes and stops index checks wit
   await act(async () => { port.reply(stale, status); await previous })
   expect(screen.getByText('凭据需要更新', { selector: 'dd' })).toBeTruthy()
   expect(screen.queryByText('本机已连接')).toBeNull()
+  let startup!: Promise<unknown>
+  act(() => { startup = bridge.storageStartupStatus() })
+  const older = port.sent.length - 1
+  act(() => { previous = bridge.refreshStatus() })
+  await reply({ ...status, credential: 'Invalid' })
+  await act(async () => {
+    port.reply(older, { runtime: 'AVAILABLE', failure: 'NONE', configurationTrust: 'NOT_CHECKED', canQueryStorage: true,
+      configurationAction: 'NATIVE_SETUP_AVAILABLE', confirmationRequired: true })
+    await Promise.all([startup, previous])
+  })
+  expect(bridge.statusObservations.getSnapshot().startup.value).toBeNull()
   click('刷新状态')
   await reply(status)
   fireEvent.click(screen.getByRole('link', { name: '知识库' }))
