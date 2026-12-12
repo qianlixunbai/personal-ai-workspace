@@ -123,7 +123,8 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
         begin(id,question,query,profile,prompt,null);
     }
     public synchronized void begin(UUID id, String question, String query, ModelProfile.PublicProfile profile, String prompt, KnowledgeScope scope) {
-        if (question == null || question.isBlank() || question.length() > 3000 || query == null || query.length() > 256)
+        if (question == null || question.isBlank() || question.length() > 3000 || query == null || query.length() > 256
+                || postgresql != null && (!postgresText(question) || !postgresText(query)))
             throw failure(ErrorCode.INVALID_REQUEST);
         Instant created = Instant.now();
         write(() -> {
@@ -134,6 +135,9 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
             return null;
         }, () -> entry(id).equals(new Entry(question, query, new TaskView(id, "knowledge-answer", TaskStatus.QUEUED,
                 profile, prompt, created, null, null, null), scope)));
+    }
+    private static boolean postgresText(String text) {
+        return text.indexOf(0) < 0 && java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(text);
     }
     public synchronized void finish(UUID id, TaskStatus status, Object result, ApiError error) {
         if (status == TaskStatus.QUEUED || status == TaskStatus.RUNNING || (status == TaskStatus.SUCCEEDED) != (result instanceof TaskResult.KnowledgeAnswer)
@@ -196,13 +200,19 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
         });
     }
     public synchronized void delete(UUID id) {
-        transaction(() -> {
+        write(() -> {
             if (entry(id).task().status() == TaskStatus.QUEUED) throw failure(ErrorCode.KNOWLEDGE_REVISION_CONFLICT);
             if (postgresql == null) execute("DELETE FROM answer_scopes WHERE id=?",id.toString());
             try (var s = prepare("DELETE FROM answers WHERE id=? AND status<>'QUEUED'", id.toString())) {
                 if (s.executeUpdate() != 1) throw failure(ErrorCode.TASK_NOT_FOUND);
             }
+            if (postgresql != null && scope(id) != null) throw new SQLException();
             return null;
+        }, () -> {
+            try (var s = prepare("SELECT id FROM answers WHERE id=? UNION ALL SELECT id FROM answer_scopes WHERE id=?",
+                    id.toString(), id.toString()); var rows = s.executeQuery()) {
+                return !rows.next();
+            }
         });
     }
     /** Bounded literal search of saved user-facing text, never prompts or serialized citation metadata. */

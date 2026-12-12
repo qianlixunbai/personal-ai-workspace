@@ -121,7 +121,9 @@ public final class StorageStatusService {
                 return new Check("CONNECTED","NOT_CHECKED","NOT_CHECKED","DATABASE_IDENTITY_MISMATCH");
             PostgresqlWorkspace.verify(db);
             if (!TrustedDatabaseConfiguration.allowsHistory(environment, version))
-                return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","HISTORY_MIGRATION_REQUIRED");
+                return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE",
+                        "postgresql".equals(environment.getProperty("workspace.persistence.backend"))
+                                ? "HISTORY_MIGRATION_REQUIRED" : "SCHEMA_INCOMPATIBLE");
             if(version==1)return new Check("CONNECTED","V1_READY","INITIALIZATION_REQUIRED","NONE");
             if(!flag(db,"SELECT format=1 FROM workspace.knowledge_control WHERE singleton=1"))return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");
             try(var statement=db.createStatement()) {

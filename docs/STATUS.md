@@ -1,5 +1,9 @@
 # 当前状态
 
+2026-12-12 **B2 知识问答历史**（基线 `7fd6742`）。[Workspace Flyway V3](../src/main/resources/db/workspace/migration/V3__knowledge_answer_history.sql) 仅在全新 PostgreSQL 17 合成 Profile 启用。只有[隔离验证夹具](../src/test/java/io/github/qianlixunbai/workspace/persistence/SyntheticHistoryProfile.java)签发空来源证明。旧 V1/V2 混合工作区继续使用本机历史库，遇到缺少证明的 V3 会拒绝启动。保留原工作区和数据库，禁止就地升级。旧备份协议未扩展。
+
+Windows 原生准入及隔离 PostgreSQL 17.11 验证了合成回答、引用、分页、容量、重开和删除。另用临时探针验证了旧历史重开、未知版本拒绝、权限及约束异常拒绝，并在真实提交后模拟回执丢失，核对未重复写入。未迁移个人数据，未运行真实模型或整包恢复。B3 尚未实施。
+
 2026-11-12 [工作集恢复版本选择](engineering/KNOWLEDGE-WORKSET-VERSION-REVIEW-REPORT.md)：恢复预览支持逐项保留文件版本、明确采用核对到的当前版本或移出范围，最终确认才替换清单；不自动查找、不改原文件、不跟随之后的新版本，空范围不扩大。5 项前端场景、类型检查及隔离生产前端构建通过，无后端／权限改动。Java 编译与桌面旧阻塞保持；自有进程退出、共享锁释放，产品启动仍 1/2，`productionGo=false`。
 
 2026-11-12 [按名称找回资料](engineering/KNOWLEDGE-DOCUMENT-FINDER-REPORT.md)：文档列表支持在全部使用中／归档元数据内先按名称筛选再分页，涵盖失败和处理中资料，不依赖正文索引；保留阅读位置和旧请求隔离。TypeScript、4 项前端场景、2 项 Native Bridge 场景通过；3 组合成内存 SQLite 查询场景已通过，但 Java 编译器退出 0 后记录 Tomcat JAR 的 `toRealPath` 访问拒绝，不能记为干净编译通过，未重试或绕过。未运行真实桌面、PostgreSQL、完整 JUnit 或新整合包；检查进程结束、共享锁释放，产品启动仍 1/2，`productionGo=false`。

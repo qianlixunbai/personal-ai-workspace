@@ -19,6 +19,12 @@ public final class WorkspaceSchema {
             }
         }
         if (version == 0) throw new SQLException();
+        if (version < 3) {
+            try (var s = db.createStatement(); var r = s.executeQuery("SELECT to_regclass('workspace.knowledge_answers') IS NULL "
+                    + "AND to_regclass('workspace.knowledge_answer_scopes') IS NULL")) {
+                if (!r.next() || !r.getBoolean(1)) throw new SQLException();
+            }
+        }
         return version;
     }
 
@@ -33,8 +39,23 @@ public final class WorkspaceSchema {
                   AND has_table_privilege('workspace.knowledge_answers','DELETE')
                   AND has_table_privilege('workspace.knowledge_answer_scopes','INSERT')
                   AND has_table_privilege('workspace.write_lock','UPDATE')
-                  AND NOT EXISTS (SELECT FROM unnest(ARRAY['status','finished','result','error_code','error_phase']) col
-                    WHERE NOT has_column_privilege('workspace.knowledge_answers',col,'UPDATE'))
+                  AND NOT has_table_privilege('workspace.knowledge_answers','TRUNCATE,TRIGGER')
+                  AND NOT has_table_privilege('workspace.knowledge_answer_scopes','DELETE,TRUNCATE,TRIGGER')
+                  AND NOT has_any_column_privilege('workspace.knowledge_answer_scopes','UPDATE')
+                  AND NOT EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid='workspace.knowledge_answers'::regclass
+                    AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege(a.attrelid,a.attnum,'UPDATE')
+                        <> (a.attname IN ('status','finished','result','error_code','error_phase')))
+                  AND (SELECT count(*)=2 FROM pg_class WHERE oid IN ('workspace.knowledge_answers'::regclass,
+                    'workspace.knowledge_answer_scopes'::regclass) AND relkind='r' AND relpersistence='p' AND NOT relrowsecurity)
+                  AND (SELECT count(*)=2 FROM pg_constraint WHERE conrelid IN ('workspace.knowledge_answers'::regclass,
+                    'workspace.knowledge_answer_scopes'::regclass) AND contype='p' AND conkey=ARRAY[1]::smallint[])
+                  AND EXISTS (SELECT FROM pg_constraint WHERE conrelid='workspace.knowledge_answer_scopes'::regclass
+                    AND confrelid='workspace.knowledge_answers'::regclass AND contype='f' AND convalidated
+                    AND conkey=ARRAY[1]::smallint[] AND confkey=ARRAY[1]::smallint[] AND confdeltype='c'
+                    AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgconstraint=pg_constraint.oid AND tgenabled NOT IN ('O','A')))
+                  AND (SELECT count(*)=2 FROM pg_trigger WHERE tgrelid='workspace.knowledge_answers'::regclass
+                    AND tgname IN ('knowledge_answer_terminal_immutable','knowledge_answer_pending_retained')
+                    AND tgfoid='workspace.reject_immutable_update()'::regprocedure AND tgenabled IN ('O','A'))
                 """)) {
             if (!r.next() || !r.getBoolean(1)) throw new SQLException();
         }
