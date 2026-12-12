@@ -75,7 +75,7 @@ public final class StorageStatusService {
                 case "SCHEMA_INCOMPATIBLE", "HISTORY_MIGRATION_REQUIRED" -> "SCHEMA_UNSUPPORTED";
                 case "CONFIGURATION_INCOMPLETE" -> "CONFIGURATION_MISSING";
                 case "CONFIGURATION_INVALID" -> "CONFIGURATION_INVALID";
-                case "NONE" -> TrustedDatabaseConfiguration.trusted(environment) && Set.of("V1_V2_READY","V3_READY").contains(check.workspace)
+                case "NONE" -> TrustedDatabaseConfiguration.trusted(environment) && Set.of("V1_V2_READY","V3_READY","V4_READY").contains(check.workspace)
                     && check.knowledge.equals("READY") ? "POSTGRESQL" : "UNVERIFIED";
                 default -> "UNVERIFIED";
             };
@@ -83,7 +83,7 @@ public final class StorageStatusService {
         };
         String history = switch (profile) {
             case "NEW_PROFILE", "LEGACY_SQLITE" -> "LOCAL_SQLITE";
-            case "POSTGRESQL" -> check.workspace.equals("V3_READY") ? "POSTGRESQL_HISTORY"
+            case "POSTGRESQL" -> Set.of("V3_READY","V4_READY").contains(check.workspace) ? "POSTGRESQL_HISTORY"
                 : io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime() == null ? "MIGRATION_PENDING" : "UNAVAILABLE";
             default -> "NOT_CHECKED";
         };
@@ -131,8 +131,8 @@ public final class StorageStatusService {
                 statement.executeQuery("SELECT doc_id,revision,digest,representation_digest FROM workspace.knowledge_revisions LIMIT 0").close();
                 statement.executeQuery("SELECT k,v FROM workspace.knowledge_index_metadata LIMIT 0").close();
             }
-            if (version == 3) WorkspaceSchema.verifyPostgresqlHistory(db);
-            return new Check("CONNECTED",version == 3 ? "V3_READY" : "V1_V2_READY","READY","NONE");
+            if (version == 3 || version == 4) WorkspaceSchema.verifyPostgresqlHistory(db);
+            return new Check("CONNECTED",version == 4 ? "V4_READY" : version == 3 ? "V3_READY" : "V1_V2_READY","READY","NONE");
         }catch(SQLException failure) {
             String state=failure.getSQLState()==null?"":failure.getSQLState();
             if(state.startsWith("28"))return new Check("AUTHENTICATION_FAILED","NOT_CHECKED","NOT_CHECKED","AUTHENTICATION_FAILED");

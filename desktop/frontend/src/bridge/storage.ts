@@ -9,7 +9,7 @@ export interface StorageStatus {
     | 'CONFIGURATION_MISSING' | 'CONFIGURATION_INVALID' | 'UNVERIFIED'
   historyState?: 'LOCAL_SQLITE' | 'MIGRATION_PENDING' | 'POSTGRESQL_HISTORY' | 'UNAVAILABLE' | 'NOT_CHECKED'
   checkedAt: string; backend: 'SQLITE' | 'POSTGRESQL' | 'UNSUPPORTED'; configurationTrust: 'TRUSTED_LOCAL' | 'NOT_CHECKED'; postgresqlConfigured: boolean
-  connection: typeof connections[number]; workspaceSchema: typeof schemas[number] | 'V1_READY' | 'V1_V2_READY' | 'V3_READY'
+  connection: typeof connections[number]; workspaceSchema: typeof schemas[number] | 'V1_READY' | 'V1_V2_READY' | 'V3_READY' | 'V4_READY'
   knowledgeSchema: typeof schemas[number] | 'READY'; financeEnabled: boolean
   financeSchema: typeof schemas[number] | 'DISABLED' | 'NOT_CONFIGURED' | 'READY' | 'CONNECTION_FAILED' | 'AUTHENTICATION_FAILED' | 'ROLE_REJECTED'
   migration: 'EXPLICIT_APPROVAL_REQUIRED'; encryptedBackup: 'MAINTENANCE_ONLY'; restore: 'BLOCKED_SECURITY_REQUIREMENTS'
@@ -18,7 +18,7 @@ export interface StorageStatus {
 }
 function validProfile(value: Record<string, unknown>) {
   const { profileState, historyState, backend, errorCode, workspaceSchema } = value
-  if (workspaceSchema === 'V3_READY' && profileState !== 'POSTGRESQL') return false
+  if ((workspaceSchema === 'V3_READY' || workspaceSchema === 'V4_READY') && profileState !== 'POSTGRESQL') return false
   if (errorCode === 'HISTORY_MIGRATION_REQUIRED' && (profileState !== 'SCHEMA_UNSUPPORTED' || !value.postgresqlConfigured || value.connection !== 'CONNECTED'
     || workspaceSchema !== 'INCOMPATIBLE' || value.knowledgeSchema !== 'INCOMPATIBLE')) return false
   switch (profileState) {
@@ -27,7 +27,7 @@ function validProfile(value: Record<string, unknown>) {
     case 'POSTGRESQL': return backend === 'POSTGRESQL' && value.configurationTrust === 'TRUSTED_LOCAL' && value.connection === 'CONNECTED'
       && value.knowledgeSchema === 'READY' && errorCode === 'NONE'
       && (workspaceSchema === 'V1_V2_READY' && (historyState === 'MIGRATION_PENDING' || historyState === 'UNAVAILABLE')
-        || workspaceSchema === 'V3_READY' && historyState === 'POSTGRESQL_HISTORY')
+        || (workspaceSchema === 'V3_READY' || workspaceSchema === 'V4_READY') && historyState === 'POSTGRESQL_HISTORY')
     case 'IDENTITY_MISMATCH': return backend === 'POSTGRESQL' && errorCode === 'DATABASE_IDENTITY_MISMATCH' && historyState === 'NOT_CHECKED'
     case 'SCHEMA_UNSUPPORTED': return backend === 'POSTGRESQL' && (errorCode === 'SCHEMA_INCOMPATIBLE' || errorCode === 'HISTORY_MIGRATION_REQUIRED') && historyState === 'NOT_CHECKED'
     case 'CONFIGURATION_MISSING': return backend === 'POSTGRESQL' && errorCode === 'CONFIGURATION_INCOMPLETE' && historyState === 'NOT_CHECKED'
@@ -42,18 +42,18 @@ export function isStorageStatus(value: unknown): value is StorageStatus {
   if ('contractVersion' in value) {
     if (value.contractVersion !== 2 || !validProfile(value)) return false
     fields.push('contractVersion', 'profileState', 'historyState')
-  } else if (value.errorCode === 'DATABASE_IDENTITY_MISMATCH' || value.errorCode === 'HISTORY_MIGRATION_REQUIRED' || value.workspaceSchema === 'V3_READY') return false
+  } else if (value.errorCode === 'DATABASE_IDENTITY_MISMATCH' || value.errorCode === 'HISTORY_MIGRATION_REQUIRED' || value.workspaceSchema === 'V3_READY' || value.workspaceSchema === 'V4_READY') return false
   return exactFields(value, fields)
     && typeof value.checkedAt === 'string' && value.checkedAt.length <= 40 && Number.isFinite(Date.parse(value.checkedAt))
     && ['SQLITE', 'POSTGRESQL', 'UNSUPPORTED'].includes(value.backend as string) && typeof value.postgresqlConfigured === 'boolean'
     && ['TRUSTED_LOCAL', 'NOT_CHECKED'].includes(value.configurationTrust as string)
     && (value.configurationTrust !== 'TRUSTED_LOCAL' || value.backend === 'POSTGRESQL' && value.postgresqlConfigured)
     && (connections as readonly unknown[]).includes(value.connection)
-    && [...schemas, 'V1_READY', 'V1_V2_READY', 'V3_READY'].includes(value.workspaceSchema as never)
+    && [...schemas, 'V1_READY', 'V1_V2_READY', 'V3_READY', 'V4_READY'].includes(value.workspaceSchema as never)
     && [...schemas, 'READY'].includes(value.knowledgeSchema as never)
     && typeof value.financeEnabled === 'boolean' && [...schemas, 'DISABLED', 'NOT_CONFIGURED', 'READY', 'CONNECTION_FAILED', 'AUTHENTICATION_FAILED', 'ROLE_REJECTED'].includes(value.financeSchema as never)
     && (value.financeEnabled || value.financeSchema === 'DISABLED')
-    && (value.knowledgeSchema !== 'READY' || value.workspaceSchema === 'V1_V2_READY' || value.workspaceSchema === 'V3_READY')
+    && (value.knowledgeSchema !== 'READY' || value.workspaceSchema === 'V1_V2_READY' || value.workspaceSchema === 'V3_READY' || value.workspaceSchema === 'V4_READY')
     && value.migration === 'EXPLICIT_APPROVAL_REQUIRED' && value.encryptedBackup === 'MAINTENANCE_ONLY' && value.restore === 'BLOCKED_SECURITY_REQUIREMENTS'
     && Array.isArray(value.securityRequirements) && value.securityRequirements.length === storageRequirements.length && value.securityRequirements.every((item, index) => item === storageRequirements[index])
     && ['NONE', 'CONFIGURATION_INCOMPLETE', 'CONFIGURATION_INVALID', 'CONNECTION_FAILED', 'AUTHENTICATION_FAILED', 'PERMISSION_DENIED', 'SCHEMA_INCOMPATIBLE', 'ROLE_REJECTED', 'DATABASE_IDENTITY_MISMATCH', 'HISTORY_MIGRATION_REQUIRED'].includes(value.errorCode as string)

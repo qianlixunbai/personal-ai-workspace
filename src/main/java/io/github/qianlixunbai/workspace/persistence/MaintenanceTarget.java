@@ -20,6 +20,53 @@ public final class MaintenanceTarget {
         @Override public String toString() { return "MaintenanceTarget[private]"; }
     }
 
+    /** V4 is issued only after trusted Flyway validation. Pin definitions and ACLs, never row
+     * data or planner statistics. The older maintenance_import contract stays independent. */
+    static String managedStructure(Connection db, String id) throws SQLException {
+        try (var check = db.prepareStatement("""
+                SELECT replace(b.profile_id::text,'-',''), o.rolname
+                FROM workspace.profile_binding b, pg_catalog.pg_database d, pg_catalog.pg_roles o,
+                     pg_catalog.pg_roles a, pg_catalog.pg_namespace n, pg_catalog.pg_control_system() c
+                WHERE d.datname=current_database() AND b.database_oid=d.oid AND b.system_identifier=c.system_identifier::text
+                  AND b.application_oid=a.oid AND a.rolname=? AND b.owner_oid=d.datdba AND o.oid=d.datdba
+                  AND NOT (o.rolcanlogin OR o.rolsuper OR o.rolcreatedb OR o.rolcreaterole OR o.rolreplication OR o.rolbypassrls)
+                  AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=o.oid OR roleid IN (o.oid,a.oid))
+                  AND n.nspname='workspace' AND n.nspowner=o.oid
+                  AND NOT EXISTS (SELECT FROM pg_namespace WHERE has_schema_privilege(a.oid,oid,'CREATE'))
+                  AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace=n.oid AND relowner<>o.oid)
+                  AND NOT EXISTS (SELECT FROM pg_proc WHERE pronamespace=n.oid AND proowner<>o.oid)
+                  AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid IN
+                    ('workspace.profile_binding'::regclass,'workspace.profile_import_receipts'::regclass) AND attacl IS NOT NULL)
+                """)) {
+            check.setString(1, "w_app_" + id);
+            try (var r = check.executeQuery()) {
+                if (!r.next() || !id.equals(r.getString(1)) || !("w_owner_" + id).equals(r.getString(2)) || r.next())
+                    throw new SQLException();
+            }
+        }
+        try (var s = db.createStatement(); var r = s.executeQuery("""
+                WITH objects AS (SELECT * FROM pg_class WHERE relnamespace='workspace'::regnamespace),
+                entries(value) AS (
+                    SELECT json_build_array('object',oid,relname,relkind,relpersistence,relrowsecurity,relforcerowsecurity,relacl)::text FROM objects
+                    UNION ALL SELECT json_build_array('column',attrelid,attnum,attname,atttypid,atttypmod,attnotnull,attcollation,attacl)::text
+                      FROM pg_attribute WHERE attrelid IN (SELECT oid FROM objects) AND attnum>0
+                    UNION ALL SELECT json_build_array('constraint',conrelid,conname,convalidated,pg_get_constraintdef(oid))::text
+                      FROM pg_constraint WHERE connamespace='workspace'::regnamespace
+                    UNION ALL SELECT json_build_array('index',indexrelid,indisvalid,indisready,pg_get_indexdef(indexrelid))::text
+                      FROM pg_index WHERE indrelid IN (SELECT oid FROM objects)
+                    UNION ALL SELECT json_build_array('trigger',tgrelid,tgenabled,pg_get_triggerdef(oid))::text
+                      FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM objects)
+                    UNION ALL SELECT json_build_array('function',oid,proacl,pg_get_functiondef(oid))::text
+                      FROM pg_proc WHERE pronamespace='workspace'::regnamespace
+                    UNION ALL SELECT json_build_array('migration',installed_rank,version,type,script,checksum,success)::text
+                      FROM workspace.flyway_schema_history)
+                SELECT encode(sha256(convert_to(string_agg(value,chr(10) ORDER BY value COLLATE "C"),'UTF8')),'hex') FROM entries
+                """)) {
+            if (!r.next()) throw new SQLException();
+            return r.getString(1);
+        }
+    }
+
     static Binding identify(Connection db, String operation) throws SQLException {
         try (var s = db.createStatement(); var r = s.executeQuery("""
                 SELECT c.system_identifier::text,d.oid,r.oid,d.datdba,n.oid,t.oid,

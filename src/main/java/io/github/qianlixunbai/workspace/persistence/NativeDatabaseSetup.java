@@ -5,21 +5,36 @@ import org.springframework.core.env.StandardEnvironment;
 import java.io.*;
 import java.util.Arrays;
 
-/** One native-owned, bounded pipe exchange. No HTTP listener, Spring context, migration or password arguments. */
+/** One native-owned, bounded pipe exchange. No HTTP listener, Spring context or password arguments. Only FRESH creates a database. */
 public final class NativeDatabaseSetup {
     private NativeDatabaseSetup() {}
     public static int run(String[] runtimeArguments, InputStream input, PrintStream output) {
         byte[] configuration = null;
         String failure = "ADMISSION_DENIED";
         try {
+            System.setOut(new PrintStream(OutputStream.nullOutputStream())); // Flyway output is not part of the protocol.
             WindowsNativeGate.admit();
             WindowsNativeGate.requireRuntimeArguments(runtimeArguments);
             WindowsNativeGate.profileRoot(); // Also refuses this Windows-only entry on other platforms.
             reply(output, "ADMITTED"); // WPF sends no secret until this direct child's admission succeeds.
             failure = "CONFIGURATION_UNTRUSTED";
             String action = new String(input.readNBytes(6), java.nio.charset.StandardCharsets.US_ASCII);
-            if (!action.equals("CHECK\n") && !action.equals("SAVE!\n") && !action.equals("STATE\n")) throw new IOException();
+            if (!action.equals("CHECK\n") && !action.equals("SAVE!\n") && !action.equals("STATE\n")
+                    && !action.equals("FRESH\n") && !action.equals("BOUND\n")) throw new IOException();
             configuration = input.readNBytes(16385);
+            if (action.equals("FRESH\n")) {
+                ManagedWorkspaceTarget.prepare(configuration);
+                reply(output, "SAVED");
+                return 0;
+            }
+            if (action.equals("BOUND\n")) {
+                String[] fields = new String(configuration, java.nio.charset.StandardCharsets.US_ASCII).split("/", -1);
+                if (fields.length != 2 || !fields[0].matches("[1-9][0-9]{3,4}") || !fields[1].matches("[1-9][0-9]{0,19}"))
+                    throw new IOException();
+                ManagedWorkspaceTarget.reopen(Integer.parseInt(fields[0]), fields[1]);
+                reply(output, "READY");
+                return 0;
+            }
             if (action.equals("STATE\n")) {
                 if (configuration.length != 0) throw new IOException();
                 reply(output, configured() ? "CONFIGURED" : "NOT_CONFIGURED");

@@ -25,7 +25,7 @@ public class WorkspacePostgresqlConfiguration {
                     int version = WorkspaceSchema.postgresqlVersion(db);
                     if (version < 2 || !TrustedDatabaseConfiguration.allowsHistory(environment, version))
                         throw new java.sql.SQLException("Workspace history binding unavailable");
-                    if (version == 3) WorkspaceSchema.verifyPostgresqlHistory(db);
+                    if (version == 3 || version == 4) WorkspaceSchema.verifyPostgresqlHistory(db);
                     return db;
                 } catch (java.sql.SQLException | RuntimeException failure) {
                     db.close();
@@ -52,6 +52,7 @@ public class WorkspacePostgresqlConfiguration {
         data.setDatabaseName(match.group(3)); data.setCurrentSchema("workspace,pg_catalog");
         data.setUser(environment.getRequiredProperty(prefix + "username"));
         data.setPassword(environment.getRequiredProperty(prefix + "password"));
+        if (TrustedDatabaseConfiguration.managed(environment)) data.setRequireAuth("scram-sha-256");
         data.setConnectTimeout(5); data.setSocketTimeout(30);
         return data;
     }

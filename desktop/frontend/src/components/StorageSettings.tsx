@@ -6,7 +6,7 @@ const labels: Record<string, string> = {
   NEW_PROFILE: '本次启动前尚未初始化，沿用开发版 SQLite', LEGACY_SQLITE: '旧 SQLite 工作区', POSTGRESQL: '已核对 PostgreSQL 工作区',
   UNVERIFIED: '身份待核对', IDENTITY_MISMATCH: '数据库身份不匹配', SCHEMA_UNSUPPORTED: '数据库版本或结构不受支持',
   LOCAL_SQLITE: '本地 SQLite', MIGRATION_PENDING: '仍在本地 SQLite，尚未迁入 PostgreSQL', UNAVAILABLE: '受限会话未启用问答历史',
-  V3_READY: 'V3 已准备', POSTGRESQL_HISTORY: 'PostgreSQL（新建合成工作区）',
+  V3_READY: 'V3 已准备', V4_READY: 'V4 已准备', POSTGRESQL_HISTORY: 'PostgreSQL（新建合成工作区）',
   POSTGRESQL_NOT_CONFIGURED: '原 PostgreSQL 配置缺失', CONFIGURATION_MISSING: '工作区配置或数据文件缺失',
   DATABASE_IDENTITY_MISMATCH: '数据库身份与工作区不符',
   HISTORY_MIGRATION_REQUIRED: '缺少问答历史来源证明，已停止启用。请保留原工作区和历史库。',

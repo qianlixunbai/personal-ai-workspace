@@ -12,13 +12,19 @@ public final class WorkspaceSchema {
         int version = 0;
         try (var s = db.createStatement(); var r = s.executeQuery(
                 "SELECT version,success FROM workspace.flyway_schema_history "
-                + "WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank LIMIT 4")) {
+                + "WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank LIMIT 5")) {
             while (r.next()) {
-                if (!r.getBoolean(2) || ++version > 3 || !Integer.toString(version).equals(r.getString(1)))
+                if (!r.getBoolean(2) || ++version > 4 || !Integer.toString(version).equals(r.getString(1)))
                     throw new SQLException();
             }
         }
         if (version == 0) throw new SQLException();
+        if (version < 4) {
+            try (var s = db.createStatement(); var r = s.executeQuery("SELECT to_regclass('workspace.profile_binding') IS NULL "
+                    + "AND to_regclass('workspace.profile_import_receipts') IS NULL")) {
+                if (!r.next() || !r.getBoolean(1)) throw new SQLException();
+            }
+        }
         if (version < 3) {
             try (var s = db.createStatement(); var r = s.executeQuery("SELECT to_regclass('workspace.knowledge_answers') IS NULL "
                     + "AND to_regclass('workspace.knowledge_answer_scopes') IS NULL")) {

@@ -133,6 +133,10 @@ public final class TrustedDatabaseConfiguration {
         return new Source(parsed.getSource().values, false, null, ProfileDatabaseIdentity.candidate(WindowsNativeGate.profileRoot()));
     }
 
+    static PropertySource<?> managed(byte[] configuration, ProfileDatabaseIdentity identity) throws IOException {
+        return new Source(((Source)parse(configuration)).getSource().values, false, null, identity);
+    }
+
     static void save(byte[] configuration, PropertySource<?> candidate) throws IOException {
         if (!(candidate instanceof Source local) || local.finance || local.identity == null
                 || !local.getSource().values.equals(((Source)parse(configuration)).getSource().values))
@@ -231,6 +235,11 @@ public final class TrustedDatabaseConfiguration {
     }
 
     private static void verifyRecoveryApplication(Connection app,int port,long databaseOid,long appOid,String database,String appRole) throws Exception {
+        verifyApplication(app, port, databaseOid, appOid, database, appRole, NativeProfileRecovery.PREPARED_PRIVILEGES);
+    }
+
+    static void verifyApplication(Connection app, int port, long databaseOid, long appOid, String database,
+                                  String appRole, Map<String,String> permissions) throws java.sql.SQLException {
             PostgresqlWorkspace.verify(app);
             try(var s=app.createStatement();var r=s.executeQuery("SELECT d.oid,r.oid,d.datname,r.rolname FROM pg_database d,pg_roles r "
                 +"WHERE d.datname=current_database() AND r.rolname=session_user AND current_user=session_user AND r.rolcanlogin "
@@ -244,7 +253,7 @@ public final class TrustedDatabaseConfiguration {
                 +"AND NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='workspace' AND has_function_privilege(current_user,p.oid,'EXECUTE')) "
                 +"AND NOT EXISTS(SELECT FROM pg_database other WHERE other.datallowconn AND other.oid<>d.oid AND has_database_privilege(current_user,other.oid,'CONNECT'))")){
                 if(!r.next()||r.getLong(1)!=databaseOid||r.getLong(2)!=appOid||!database.equals(r.getString(3))
-                    ||!appRole.equals(r.getString(4))||r.next())throw new IOException();
+                    ||!appRole.equals(r.getString(4))||r.next())throw new java.sql.SQLException();
             }
             var privileges=List.of("SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER","MAINTAIN");
             String columns=String.join(",",privileges.stream().map(p->"has_table_privilege(current_user,c.oid,'"+p+"')").toList());
@@ -253,14 +262,14 @@ public final class TrustedDatabaseConfiguration {
             try(var s=app.createStatement();var r=s.executeQuery("SELECT c.relname,"+columns+",has_table_privilege(current_user,c.oid,'"+grantOptions
                 +"') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='workspace' AND c.relkind IN ('r','p')")){
                 while(r.next()){
-                    String table=r.getString(1),allowed=NativeProfileRecovery.PREPARED_PRIVILEGES.get(table);
-                    if(allowed==null||!seen.add(table))throw new IOException();
+                    String table=r.getString(1),allowed=permissions.get(table);
+                    if(allowed==null||!seen.add(table))throw new java.sql.SQLException();
                     var expected=Set.of(allowed.split(","));
-                    for(int i=0;i<privileges.size();i++)if(r.getBoolean(i+2)!=expected.contains(privileges.get(i)))throw new IOException();
-                    if(r.getBoolean(privileges.size()+2))throw new IOException();
+                    for(int i=0;i<privileges.size();i++)if(r.getBoolean(i+2)!=expected.contains(privileges.get(i)))throw new java.sql.SQLException();
+                    if(r.getBoolean(privileges.size()+2))throw new java.sql.SQLException();
                 }
             }
-            if(!seen.equals(NativeProfileRecovery.PREPARED_PRIVILEGES.keySet()))throw new IOException();
+            if(!seen.equals(permissions.keySet()))throw new java.sql.SQLException();
         }
 
     /** A private, pinned configuration connection provider; not a Runtime identity, READY
@@ -619,12 +628,17 @@ public final class TrustedDatabaseConfiguration {
 
     static boolean allowsHistory(Environment environment, int version) {
         var source = local(environment);
-        return source == null || source.identity == null ? version != 3 : source.identity.allowsHistory(version);
+        return source == null || source.identity == null ? version < 3 : source.identity.allowsHistory(version);
+    }
+
+    static boolean managed(Environment environment) {
+        var source = local(environment);
+        return source != null && source.identity != null && source.identity.managed();
     }
 
     public static boolean postgresqlHistory(Environment environment) {
         var source = local(environment);
-        return source != null && source.identity != null && source.identity.syntheticHistory();
+        return source != null && source.identity != null && source.identity.postgresqlHistory();
     }
 
     @FunctionalInterface public interface LegacyConsent { boolean confirm() throws IOException; }
