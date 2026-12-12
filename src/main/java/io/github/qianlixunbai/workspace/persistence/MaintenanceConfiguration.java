@@ -270,12 +270,12 @@ public final class MaintenanceConfiguration {
         public void close(){for(int i=pins.size()-1;i>=0;i--)try{pins.get(i).close();}catch(Exception ignored){}
             if(encrypted!=null)Arrays.fill(encrypted,(byte)0);if(plain!=null)Arrays.fill(plain,(byte)0);}
     }
-    private static byte[] read(SqliteSourceLease.FilePin pin)throws IOException {
+    static byte[] read(SqliteSourceLease.FilePin pin)throws IOException {
         if(pin.channel.size()<1||pin.channel.size()>16384)throw stopped();
         var bytes=ByteBuffer.allocate((int)pin.channel.size());long at=0;
         while(bytes.hasRemaining()){int n=pin.channel.read(bytes,at);if(n<1)throw stopped();at+=n;}pin.verify();return bytes.array();
     }
-    private static void writeNew(Path file,byte[] bytes)throws IOException {
+    static void writeNew(Path file,byte[] bytes)throws IOException {
         if(bytes.length<1||bytes.length>16384)throw stopped();WindowsPrivateAcl.createFile(file);
         try(var pin=FileChannel.open(file,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS,
                 ExtendedOpenOption.NOSHARE_WRITE,ExtendedOpenOption.NOSHARE_DELETE)) {

@@ -89,6 +89,7 @@ internal sealed class DatabaseSettingsWindow : Window
             var result = await NativeDatabaseSetup.ExecuteAsync(profile, action, payload, lifetime.Token);
             if (!IsVisible) return;
             configured |= result is DatabaseSetupResult.SAVED or DatabaseSetupResult.CONFIGURED or DatabaseSetupResult.ALREADY_CONFIGURED;
+            if (action == "STATE" && result != DatabaseSetupResult.NOT_CONFIGURED) configured = true;
             if (configured) password.Clear();
             status.Text = result switch
             {
@@ -102,6 +103,9 @@ internal sealed class DatabaseSettingsWindow : Window
                 DatabaseSetupResult.SCHEMA_INCOMPATIBLE => "数据库结构或检查权限不符合要求；配置未保存。",
                 DatabaseSetupResult.ROLE_REJECTED => "应用角色权限不符合要求；请使用受限角色。",
                 DatabaseSetupResult.CREDENTIAL_UNAVAILABLE => "凭据不可用；请检查安全输入与 Windows 当前用户。",
+                DatabaseSetupResult.POSTGRESQL_NOT_CONFIGURED => "原 PostgreSQL 配置缺失，请保留本工作区并核对原有凭据。",
+                DatabaseSetupResult.CONFIGURATION_MISSING => "工作区缺少配置或数据文件，已停止初始化。",
+                DatabaseSetupResult.DATABASE_IDENTITY_MISMATCH => "数据库身份与工作区不符，请核对原数据库和配置。",
                 DatabaseSetupResult.CONFIGURATION_UNTRUSTED => "配置格式或私有文件安全校验未通过；请保留现有文件。",
                 _ => "受信准入或配置检查未完成；未降低权限要求，请保留现有 Profile。"
             };

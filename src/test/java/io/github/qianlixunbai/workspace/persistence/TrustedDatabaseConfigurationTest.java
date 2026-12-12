@@ -112,6 +112,35 @@ class TrustedDatabaseConfigurationTest {
         }
     }
 
+    @Test void legacySqliteNeedsPositiveSelectionAndNeverMasksALostPostgresqlBinding() throws Exception {
+        directories();
+        Files.createDirectory(root.resolve("evidence"));
+        Path data = root.resolve("data");
+        byte[] header = java.nio.ByteBuffer.allocate(64).put(bytes("SQLite format 3\0")).putInt(60, 1).array();
+        Files.write(data.resolve("memory.db"), header);
+        Files.write(Files.createDirectory(data.resolve("knowledge")).resolve("knowledge.db"), header);
+        try (var gate = mockStatic(WindowsNativeGate.class); var acl = mockStatic(WindowsPrivateAcl.class);
+             var dpapi = mockStatic(Protection.class); var identities = mockStatic(Identity.class)) {
+            gate.when(WindowsNativeGate::profileRoot).thenReturn(root);
+            identities.when(() -> Identity.read(any(), anyBoolean())).thenAnswer(call -> call.getArgument(0).toString());
+            acl.when(() -> WindowsPrivateAcl.createFile(any())).thenAnswer(call -> Files.createFile(call.getArgument(0)));
+            dpapi.when(() -> Protection.protect(any())).thenAnswer(call -> call.getArgument(0));
+            dpapi.when(() -> Protection.unprotect(any())).thenAnswer(call -> call.getArgument(0));
+            assertThrows(Failure.class, () -> installRuntime(new MockEnvironment(), load(), () -> false));
+            assertFalse(Files.exists(root.resolve("evidence/workspace-sqlite.dpapi")));
+            installRuntime(new MockEnvironment(), load(), () -> true);
+            var reopened = new MockEnvironment();
+            installRuntime(reopened, load(), null);
+            assertEquals("LEGACY_SQLITE", sqliteKind(reopened));
+            Path history = Files.createDirectory(data.resolve("knowledge-answer-history"));
+            assertEquals(Reason.CONFIGURATION_MISSING, assertThrows(Failure.class,
+                () -> installRuntime(new MockEnvironment(), load(), null)).reason());
+            assertFalse(Files.exists(history.resolve("history.db")));
+            Files.createFile(data.resolve("postgresql.selected"));
+            assertEquals(Reason.POSTGRESQL_NOT_CONFIGURED, assertThrows(Failure.class, TrustedDatabaseConfiguration::load).reason());
+        }
+    }
+
     @Test void fixedPrivateReadIsStrictAndMissingSelectionNeverFallsBackFromPostgresql() throws Exception {
         directories();
         try (var gate = mockStatic(WindowsNativeGate.class); var acl = mockStatic(WindowsPrivateAcl.class);
@@ -120,12 +149,17 @@ class TrustedDatabaseConfigurationTest {
             gate.when(WindowsNativeGate::profileRoot).thenReturn(root);
             var empty = load(); var environment = new MockEnvironment(); install(environment, empty);
             assertEquals("sqlite", environment.getProperty("workspace.persistence.backend", "sqlite"));
+            assertEquals("NEW_PROFILE", sqliteKind(environment));
             assertFalse(environment.getProperty("workspace.finance.enabled", Boolean.class, false));
             environment.withProperty("workspace.persistence.backend", "postgresql");
             assertEquals(Reason.POSTGRESQL_NOT_CONFIGURED, assertThrows(Failure.class, () -> install(environment, empty)).reason());
             var external = new MockEnvironment().withProperty("workspace.persistence.postgresql.url", "jdbc:postgresql://127.0.0.1:5432/untrusted");
             assertEquals(Reason.CONFIGURATION_UNTRUSTED, assertThrows(Failure.class, () -> install(external, empty)).reason());
             dpapi.verifyNoInteractions();
+            // A started Profile with missing stores cannot be reopened as a fresh workspace.
+            Files.createFile(root.resolve("credentials/client-token"));
+            assertEquals(Reason.CONFIGURATION_MISSING, assertThrows(Failure.class, TrustedDatabaseConfiguration::load).reason());
+            assertFalse(Files.exists(root.resolve("data/memory.db")));
             Path file = root.resolve("data/database.dpapi");
             dpapi.when(() -> Protection.protect(any())).thenReturn(new byte[]{1,2,3});
             acl.when(() -> WindowsPrivateAcl.createFile(file)).thenAnswer(call -> { Files.createFile(file); return null; });
@@ -139,6 +173,10 @@ class TrustedDatabaseConfigurationTest {
             assertFalse(source.toString().contains("synthetic-secret")); assertFalse(source.getSource().toString().contains("synthetic-secret"));
             dpapi.when(() -> Protection.unprotect(any())).thenThrow(new Failure(Reason.CREDENTIAL_UNAVAILABLE));
             assertEquals(Reason.CREDENTIAL_UNAVAILABLE, assertThrows(Failure.class, TrustedDatabaseConfiguration::load).reason());
+            Files.delete(file);
+            Files.createFile(Files.createDirectory(root.resolve("evidence")).resolve("workspace-postgresql.dpapi"));
+            assertEquals(Reason.POSTGRESQL_NOT_CONFIGURED, assertThrows(Failure.class, TrustedDatabaseConfiguration::load).reason());
+            assertFalse(Files.exists(root.resolve("data/memory.db")));
         }
         for (String invalid : List.of(CONFIG.replace("\"format\":1", "\"format\":4294967297"),
                 CONFIG.replace("\"format\":1", "\"format\":2"), CONFIG.replace("127.0.0.1", "localhost"),

@@ -49,7 +49,23 @@ internal sealed class NativeRuntimeSession
         if (!Regex.IsMatch(session.Challenge, "\\A[a-f0-9]{64}\\z")) throw Stop();
         trace?.At(RuntimeStartupPhase.ProtocolReply);
         await session.Write(token, attempt, session.Challenge);
-        if (await ReadAt(RuntimeStartupPhase.ProtocolReady) != "READY" || await ReadAt(RuntimeStartupPhase.ProtocolReadyAttempt) != attempt
+        string state = await ReadAt(RuntimeStartupPhase.ProtocolReady);
+        if (state == "CONFIRM_LEGACY_SQLITE")
+        {
+            if (await session.Read(token) != attempt || await session.Read(token) != session.Challenge) throw Stop();
+            var app = System.Windows.Application.Current;
+            bool confirmed = app is not null && await app.Dispatcher.InvokeAsync(() =>
+                System.Windows.MessageBox.Show(app.MainWindow,
+                    $"工作区 {profile} 有旧 SQLite 数据，缺少独立的存储身份记录。\n\n"
+                    + "如果曾切换到 PostgreSQL，配置可能已丢失。请选“否”保留原数据，核对原有配置。\n\n"
+                    + "确认这个工作区一直使用 SQLite，并记住本次选择吗？",
+                    "首次核对旧工作区", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning,
+                    System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes,
+                System.Windows.Threading.DispatcherPriority.Normal, token).Task.WaitAsync(token).ConfigureAwait(false);
+            await session.Write(token, confirmed ? "USE_SQLITE" : "STOP", attempt, session.Challenge);
+            state = await ReadAt(RuntimeStartupPhase.ProtocolReady);
+        }
+        if (state != "READY" || await ReadAt(RuntimeStartupPhase.ProtocolReadyAttempt) != attempt
             || await ReadAt(RuntimeStartupPhase.ProtocolReadyChallenge) != session.Challenge) throw Stop();
         trace?.At(RuntimeStartupPhase.ProtocolPort);
         byte[] port = new byte[4]; await process.StandardOutput.BaseStream.ReadExactlyAsync(port, token);

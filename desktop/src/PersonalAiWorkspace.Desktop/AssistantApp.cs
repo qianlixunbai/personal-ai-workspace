@@ -579,6 +579,7 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
                 {
                     var storage = await runtime.GetStorageStatusAsync(lifetime.Token);
                     if (storage.ErrorCode != "NONE") failure = storage.ErrorCode;
+                    else if (storage.ProfileState is not ("POSTGRESQL" or "LEGACY_SQLITE" or "NEW_PROFILE")) failure = "STORAGE_UNAVAILABLE";
                     else if(runtimeOwner is not null)await runtimeOwner.CompleteRecoveryActivationAsync(lifetime.Token);
                 }
                 catch (OperationCanceledException) when (exitRequested) { return; }
@@ -594,6 +595,11 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
                     "DATABASE_AUTHENTICATION_FAILED" or "NATIVE_AUTHENTICATION_UNAVAILABLE" or "AUTHENTICATION_FAILED" => "工作区认证失败。",
                     "CREDENTIAL_UNAVAILABLE" => "工作区所需凭据不可用。",
                     "DATABASE_CONNECTION_FAILED" or "CONNECTION_FAILED" => "无法连接工作区数据库。",
+                    "CONFIGURATION_MISSING" => "工作区的数据库配置或数据文件缺失，请保留原目录并核对备份。",
+                    "POSTGRESQL_NOT_CONFIGURED" => "此工作区需要原有的 PostgreSQL 配置，请保留原目录并核对凭据。",
+                    "DATABASE_IDENTITY_MISMATCH" => "数据库身份与此工作区的绑定不符，请核对原数据库。",
+                    "CONFIGURATION_UNTRUSTED" => "工作区配置已损坏或未通过可信校验。",
+                    "SCHEMA_INCOMPATIBLE" => "工作区数据库版本或结构不受支持。",
                     "SCHEMA_NOT_READY" => "工作区数据库结构尚未就绪。",
                     _ => "工作区未通过启动或存储校验。"
                 };

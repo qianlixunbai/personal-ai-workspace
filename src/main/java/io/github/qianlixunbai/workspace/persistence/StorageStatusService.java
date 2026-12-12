@@ -20,7 +20,8 @@ public final class StorageStatusService {
     }
     public record Status(String checkedAt,String backend,String configurationTrust,boolean postgresqlConfigured,String connection,
         String workspaceSchema,String knowledgeSchema,boolean financeEnabled,String financeSchema,
-        String migration,String encryptedBackup,String restore,List<String> securityRequirements,String errorCode) {}
+        String migration,String encryptedBackup,String restore,List<String> securityRequirements,String errorCode,
+        int contractVersion,String profileState,String historyState) {}
     private record Check(String connection,String workspace,String knowledge,String error) {}
 
     public Status inspect() {
@@ -33,12 +34,15 @@ public final class StorageStatusService {
             financeEnabled=environment.getProperty("workspace.finance.enabled",Boolean.class,false);
             int present=0;for(String field:List.of("url","username","password"))if(!environment.getProperty(PREFIX+field,"").isBlank())present++;
             configured=present==3;
-            if(present>0&&present<3)check=new Check("CONFIGURATION_INVALID","NOT_CHECKED","NOT_CHECKED","CONFIGURATION_INCOMPLETE");
+            if (backend.equals("POSTGRESQL") && present == 0)
+                check=new Check("NOT_CONFIGURED","NOT_CHECKED","NOT_CHECKED","CONFIGURATION_INCOMPLETE");
+            else if(present>0&&present<3)check=new Check("CONFIGURATION_INVALID","NOT_CHECKED","NOT_CHECKED","CONFIGURATION_INCOMPLETE");
             else if(configured) {
                 if(environment.getProperty(PREFIX+"username","").equalsIgnoreCase("postgres"))
                     check=new Check("ROLE_REJECTED","NOT_CHECKED","NOT_CHECKED","ROLE_REJECTED");
                 else {
                     // Same reviewed URL/options contract as the real PostgreSQL Store wiring.
+                    TrustedDatabaseConfiguration.requireCurrent(environment);
                     var source=new WorkspacePostgresqlConfiguration().workspacePostgresqlDataSource(environment);
                     source.setConnectTimeout(2);source.setSocketTimeout(3);check=inspect(source,false);
                 }
@@ -51,16 +55,45 @@ public final class StorageStatusService {
                     else {var result=inspect(source,true);financeSchema=result.connection.equals("CONNECTED")?result.workspace:result.connection;}
                 }
             }
+        }catch(java.io.IOException invalid){
+            String code = invalid instanceof TrustedDatabaseConfiguration.Failure f ? switch (f.reason()) {
+                case DATABASE_IDENTITY_MISMATCH -> "DATABASE_IDENTITY_MISMATCH";
+                case POSTGRESQL_NOT_CONFIGURED -> "CONFIGURATION_INCOMPLETE";
+                default -> "CONFIGURATION_INVALID";
+            } : "CONFIGURATION_INVALID";
+            check=new Check("CONFIGURATION_INVALID","NOT_CHECKED","NOT_CHECKED",code);
+            if(financeEnabled)financeSchema="NOT_CHECKED";
         }catch(RuntimeException invalid){
             // Configuration/provider exception messages can contain secrets or paths. Never propagate them.
             check=new Check("CONFIGURATION_INVALID","NOT_CHECKED","NOT_CHECKED","CONFIGURATION_INVALID");
             if(financeEnabled)financeSchema="NOT_CHECKED";
         }
-        return new Status(Instant.now().toString(),backend,TrustedDatabaseConfiguration.trusted(environment)?"TRUSTED_LOCAL":"NOT_CHECKED",configured,check.connection,check.workspace,check.knowledge,
+        String profile = switch (backend) {
+            case "SQLITE" -> TrustedDatabaseConfiguration.sqliteKind(environment);
+            case "POSTGRESQL" -> switch (check.error) {
+                case "DATABASE_IDENTITY_MISMATCH" -> "IDENTITY_MISMATCH";
+                case "SCHEMA_INCOMPATIBLE" -> "SCHEMA_UNSUPPORTED";
+                case "CONFIGURATION_INCOMPLETE" -> "CONFIGURATION_MISSING";
+                case "CONFIGURATION_INVALID" -> "CONFIGURATION_INVALID";
+                case "NONE" -> TrustedDatabaseConfiguration.trusted(environment) && check.workspace.equals("V1_V2_READY")
+                    && check.knowledge.equals("READY") ? "POSTGRESQL" : "UNVERIFIED";
+                default -> "UNVERIFIED";
+            };
+            default -> "CONFIGURATION_INVALID";
+        };
+        String history = switch (profile) {
+            case "NEW_PROFILE", "LEGACY_SQLITE" -> "LOCAL_SQLITE";
+            case "POSTGRESQL" -> io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime() == null
+                ? "MIGRATION_PENDING" : "UNAVAILABLE";
+            default -> "NOT_CHECKED";
+        };
+        boolean trusted = TrustedDatabaseConfiguration.trusted(environment)
+            && !Set.of("CONFIGURATION_MISSING", "CONFIGURATION_INVALID", "IDENTITY_MISMATCH").contains(profile);
+        return new Status(Instant.now().toString(),backend,trusted?"TRUSTED_LOCAL":"NOT_CHECKED",configured,check.connection,check.workspace,check.knowledge,
             financeEnabled,financeSchema,"EXPLICIT_APPROVAL_REQUIRED","MAINTENANCE_ONLY","BLOCKED_SECURITY_REQUIREMENTS",
-            List.of("WINDOWS_PROFILE_APPROVAL_REQUIRED","VOLUME_PROTECTION_REQUIRED","FINANCE_IDENTITY_CONFIRMATION_REQUIRED","CROSS_DEVICE_VERIFICATION_REQUIRED"),check.error);
+            List.of("WINDOWS_PROFILE_APPROVAL_REQUIRED","VOLUME_PROTECTION_REQUIRED","FINANCE_IDENTITY_CONFIRMATION_REQUIRED","CROSS_DEVICE_VERIFICATION_REQUIRED"),check.error,2,profile,history);
     }
-    private static Check inspect(DataSource source,boolean finance) {
+    private Check inspect(DataSource source,boolean finance) {
         boolean connected=false;
         try(var db=source.getConnection()) {
             connected=true;db.setReadOnly(true);db.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);db.setAutoCommit(false);
@@ -84,6 +117,8 @@ public final class StorageStatusService {
                 }
                 return new Check("CONNECTED","READY","NOT_CHECKED","NONE");
             }
+            if (!TrustedDatabaseConfiguration.matches(environment, db))
+                return new Check("CONNECTED","NOT_CHECKED","NOT_CHECKED","DATABASE_IDENTITY_MISMATCH");
             PostgresqlWorkspace.verify(db);
             if(workspaceV1)return new Check("CONNECTED","V1_READY","INITIALIZATION_REQUIRED","NONE");
             if(!flag(db,"SELECT format=1 FROM workspace.knowledge_control WHERE singleton=1"))return new Check("CONNECTED","V1_V2_READY","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");

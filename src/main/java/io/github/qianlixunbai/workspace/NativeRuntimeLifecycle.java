@@ -37,7 +37,10 @@ public final class NativeRuntimeLifecycle {
             String attempt = input.readUTF();
             if (!attempt.matches("[a-f0-9]{32}") || !challenge.equals(input.readUTF())) throw new IOException();
             failureCode = "RUNTIME_START_FAILED";
-            context = PersonalAiWorkspaceApplication.startRuntime(args);
+            context = PersonalAiWorkspaceApplication.startRuntime(args, () -> {
+                output.writeUTF("CONFIRM_LEGACY_SQLITE"); output.writeUTF(attempt); output.writeUTF(challenge); output.flush();
+                return "USE_SQLITE".equals(input.readUTF()) && attempt.equals(input.readUTF()) && challenge.equals(input.readUTF());
+            });
             int port = ((WebServerApplicationContext) context).getWebServer().getPort();
             if (!context.isActive() || port < 1 || port > 65535 || port == 18765) throw new IOException();
             serving = true;

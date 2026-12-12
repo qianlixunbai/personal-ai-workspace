@@ -3,6 +3,11 @@ import type { WorkspaceClient } from '../bridge/client'
 import type { StorageStatus, StorageStartupStatus } from '../bridge/storage'
 
 const labels: Record<string, string> = {
+  NEW_PROFILE: '本次启动前尚未初始化，沿用开发版 SQLite', LEGACY_SQLITE: '旧 SQLite 工作区', POSTGRESQL: '已核对 PostgreSQL 工作区',
+  UNVERIFIED: '身份待核对', IDENTITY_MISMATCH: '数据库身份不匹配', SCHEMA_UNSUPPORTED: '数据库版本或结构不受支持',
+  LOCAL_SQLITE: '本地 SQLite', MIGRATION_PENDING: '仍在本地 SQLite，尚未迁入 PostgreSQL', UNAVAILABLE: '受限会话未启用问答历史',
+  POSTGRESQL_NOT_CONFIGURED: '原 PostgreSQL 配置缺失', CONFIGURATION_MISSING: '工作区配置或数据文件缺失',
+  DATABASE_IDENTITY_MISMATCH: '数据库身份与工作区不符',
   NOT_CONFIGURED: '未配置', CONFIGURATION_INVALID: '配置无效', CONNECTED: '可连接', CONNECTION_FAILED: '连接失败', AUTHENTICATION_FAILED: '认证失败',
   ROLE_REJECTED: '应用角色不符合安全要求', ACCESS_DENIED: '权限不足', NOT_CHECKED: '尚未检查', INITIALIZATION_REQUIRED: '需要显式初始化', INCOMPATIBLE: '版本或结构不兼容',
   V1_READY: 'V1 已准备；V2 尚未准备', V1_V2_READY: 'V1 / V2 已准备', READY: '数据库结构已准备', DISABLED: '默认关闭',
@@ -25,6 +30,10 @@ const startupNext: Record<StorageStartupStatus['failure'], string> = {
   STARTUP_CAUSE_UNAVAILABLE: '显式重新检查；若仍无法确认，请按 docs/DEVELOPMENT.md 排查。无法可靠区分超时、通信或响应错误。',
   NATIVE_AUTHENTICATION_UNAVAILABLE: '在原生窗口核对凭据与开发启动准入，再显式重新检查；不绕过认证。',
   ADMISSION_DENIED: '按开发说明核对受信构建与准入条件；保留拒绝，不修改来源 pin 或权限来绕过。',
+  POSTGRESQL_NOT_CONFIGURED: '请核对原有 PostgreSQL 配置和凭据。系统不会打开旧 SQLite 数据。',
+  CONFIGURATION_MISSING: '请保留原工作区并核对备份，系统不会创建空库。',
+  DATABASE_IDENTITY_MISMATCH: '请核对原数据库和应用角色，当前工作区已停止启动。',
+  SCHEMA_INCOMPATIBLE: '该版本或结构不受支持。请保留数据库，刷新不会更改结构。',
   CONFIGURATION_UNTRUSTED: '在原生数据库设置中核对配置可信状态；参照开发说明处理，不放宽安全校验。',
   CREDENTIAL_UNAVAILABLE: '在原生设置中核对所需凭据，再按原生流程显式重试。',
   DATABASE_CONNECTION_FAILED: '在原生数据库设置中检查连接和外部 PostgreSQL；连接失败不能证明服务已停止。',
@@ -79,6 +88,8 @@ export function StorageSettings({ bridge, enabled }: {
     <dl className="status-list">
       <div><dt>Java Runtime 启动观察（Desktop）</dt><dd>{startup ? startup.failure === 'NONE' ? '本次确认可访问并通过原生认证' : labels[startup.failure] : '尚未检查'}</dd></div>
       <div><dt>当前持久化引擎</dt><dd>{snapshot ? snapshot.backend === 'SQLITE' ? 'SQLite' : snapshot.backend === 'POSTGRESQL' ? 'PostgreSQL' : '配置不受支持' : '等待受控查询'}</dd></div>
+      <div><dt>工作区身份</dt><dd>{snapshot && !snapshot.contractVersion ? '旧版 Runtime 未报告身份' : value('profileState')}</dd></div>
+      <div><dt>知识问答历史</dt><dd>{value('historyState')}</dd></div>
       <div><dt>配置可信状态（Runtime）</dt><dd>{snapshot ? labels[snapshot.configurationTrust] : '未由 Runtime 验证'}</dd></div>
       <div><dt>PostgreSQL 配置</dt><dd>{snapshot ? snapshot.postgresqlConfigured ? '连接字段已提供' : '尚未完整配置' : '尚未检查'}</dd></div>
       <div><dt>PostgreSQL 本次连接检查</dt><dd>{value('connection')}</dd></div>

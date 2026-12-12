@@ -26,7 +26,8 @@ public final class TrustedDatabaseConfiguration {
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private TrustedDatabaseConfiguration() {}
 
-    public enum Reason { POSTGRESQL_NOT_CONFIGURED, CONFIGURATION_UNTRUSTED, CREDENTIAL_UNAVAILABLE,
+    public enum Reason { POSTGRESQL_NOT_CONFIGURED, CONFIGURATION_MISSING, DATABASE_IDENTITY_MISMATCH,
+        CONFIGURATION_UNTRUSTED, CREDENTIAL_UNAVAILABLE,
         CONNECTION_FAILED, AUTHENTICATION_FAILED, SCHEMA_INITIALIZATION_REQUIRED, SCHEMA_INCOMPATIBLE, ROLE_REJECTED }
     public static final class Failure extends IOException {
         private final Reason reason;
@@ -49,7 +50,13 @@ public final class TrustedDatabaseConfiguration {
             verifyDirectory(root); verifyDirectory(data);
             PrivateMemoryDirectory.validateLocation(data, root.resolve("credentials/client-token"));
             Object rootKey = key(root, true), dataKey = key(data, true);
-            if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return new Source(null, finance);
+            if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+                if (finance) return new Source(null, true);
+                String kind = ProfileDatabaseIdentity.withoutConfiguration(root);
+                if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS) || !rootKey.equals(key(root, true))
+                        || !dataKey.equals(key(data, true))) throw new IOException();
+                return new Source(null, false, kind, null);
+            }
             PrivateMemoryDirectory.noLinks(file);
             Object fileKey = key(file, false);
             ByteBuffer buffer = ByteBuffer.allocate(LIMIT + 1);
@@ -66,7 +73,9 @@ public final class TrustedDatabaseConfiguration {
                 plaintext = Protection.unprotect(encrypted);
                 var source=parse(plaintext, finance);
                 verifyRecoveryStartupDatabase(root,source,finance);
-                return source;
+                if (finance) return source;
+                var identity = ProfileDatabaseIdentity.load(root, RecoverySource.sha256(encrypted));
+                return new Source(((Source)source).getSource().values, false, null, identity);
             } finally { Arrays.fill(buffer.array(), (byte) 0); }
         } catch (Failure controlled) { throw controlled; }
         catch (IOException | RuntimeException | LinkageError rejected) { throw new Failure(Reason.CONFIGURATION_UNTRUSTED); }
@@ -114,12 +123,24 @@ public final class TrustedDatabaseConfiguration {
 
     /** Native provisioning only; no HTTP or WebView configuration payload. Never overwrite or repair existing state. */
     public static void create(byte[] utf8Configuration) throws IOException {
-        create(utf8Configuration, false);
+        create(utf8Configuration, false, null);
     }
 
-    public static void createFinance(byte[] utf8Configuration) throws IOException { create(utf8Configuration, true); }
+    public static void createFinance(byte[] utf8Configuration) throws IOException { create(utf8Configuration, true, null); }
 
-    private static void create(byte[] utf8Configuration, boolean finance) throws IOException {
+    static PropertySource<?> candidate(byte[] configuration) throws IOException {
+        var parsed = (Source)parse(configuration);
+        return new Source(parsed.getSource().values, false, null, ProfileDatabaseIdentity.candidate(WindowsNativeGate.profileRoot()));
+    }
+
+    static void save(byte[] configuration, PropertySource<?> candidate) throws IOException {
+        if (!(candidate instanceof Source local) || local.finance || local.identity == null
+                || !local.getSource().values.equals(((Source)parse(configuration)).getSource().values))
+            throw new Failure(Reason.CONFIGURATION_UNTRUSTED);
+        create(configuration, false, local.identity);
+    }
+
+    private static void create(byte[] utf8Configuration, boolean finance, ProfileDatabaseIdentity candidate) throws IOException {
         Path root = WindowsNativeGate.profileRoot();
         byte[] encrypted = null;
         try {
@@ -132,6 +153,16 @@ public final class TrustedDatabaseConfiguration {
             if (encrypted.length < 1 || encrypted.length > LIMIT) throw new IOException();
             verifyDirectory(root); verifyDirectory(data);
             if (!rootKey.equals(key(root, true)) || !dataKey.equals(key(data, true))) throw new IOException();
+            if (!finance && candidate == null) {
+                // The legacy provisioning API must not replace a missing bound credential either.
+                SqliteSourceLease.absent(root.resolve("data/postgresql.selected"));
+                SqliteSourceLease.absent(root.resolve("evidence/workspace-postgresql.dpapi"));
+            }
+            if (candidate != null) {
+                SqliteSourceLease.absent(file);
+                ProfileDatabaseIdentity.checkHistory(root);
+                candidate.publish(root, RecoverySource.sha256(encrypted));
+            }
             WindowsPrivateAcl.createFile(file); // CREATE_NEW with a protected current-user-only descriptor.
             Object fileKey = key(file, false);
             try (var pin = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS,
@@ -560,8 +591,51 @@ public final class TrustedDatabaseConfiguration {
     }
 
     public static boolean trusted(Environment environment) {
+        var source = local(environment);
+        return source != null && source.getSource().values != null;
+    }
+
+    private static Source local(Environment environment) {
         return environment instanceof ConfigurableEnvironment configurable
-            && configurable.getPropertySources().get(NAME) instanceof Source source && source.getSource().values != null;
+                && configurable.getPropertySources().get(NAME) instanceof Source source ? source : null;
+    }
+
+    static String sqliteKind(Environment environment) {
+        var source = local(environment);
+        return source == null || source.sqliteKind == null ? "UNVERIFIED" : source.sqliteKind;
+    }
+
+    static void requireCurrent(Environment environment) throws IOException {
+        var source = local(environment);
+        if (source != null && source.identity != null) source.identity.requireCurrent();
+    }
+
+    static boolean matches(Environment environment, Connection db) throws java.sql.SQLException {
+        var source = local(environment);
+        if (source == null || source.identity == null) return true; // Non-Profile connection or native CHECK before saving.
+        var values = source.getSource().values;
+        return source.identity.matches(db, values.database, values.username, values.port);
+    }
+
+    @FunctionalInterface public interface LegacyConsent { boolean confirm() throws IOException; }
+
+    public static void installRuntime(ConfigurableEnvironment environment, PropertySource<?> source, LegacyConsent consent) throws IOException {
+        install(environment, source);
+        Source local = (Source)source;
+        // Recovery and maintenance publications have their own stronger, independently pinned binding.
+        Path root = WindowsNativeGate.profileRoot();
+        if (WindowsNativeGate.maintenanceRuntime() != null) return;
+        if (!Files.notExists(root.getParent().getParent().resolve("Recovery/synthetic-targets").resolve(root.getFileName()), LinkOption.NOFOLLOW_LINKS)) {
+            WindowsNativeGate.requireRecoveryStartup(root);
+            return;
+        }
+        try {
+            ProfileDatabaseIdentity.checkHistory(root);
+            if (local.identity == null) ProfileDatabaseIdentity.admitSqlite(root, local.sqliteKind, consent);
+            else local.identity.bind();
+        }
+        catch (Failure safe) { throw safe; }
+        catch (IOException | RuntimeException rejected) { throw new Failure(Reason.CONFIGURATION_UNTRUSTED); }
     }
 
     /** Called by an initializer before bean definitions / conditional DataSources are evaluated. */
@@ -572,10 +646,13 @@ public final class TrustedDatabaseConfiguration {
             for (String field : List.of("url", "username", "password"))
                 if (!environment.getProperty("workspace.persistence.postgresql." + field, "").isBlank())
                     throw new Failure(Reason.CONFIGURATION_UNTRUSTED);
-        if (environment.getProperty("workspace.persistence.backend", "sqlite").equals("postgresql")) {
+        String backend = environment.getProperty("workspace.persistence.backend", "sqlite");
+        if (!backend.equals("sqlite") && !backend.equals("postgresql")) throw new Failure(Reason.CONFIGURATION_UNTRUSTED);
+        if (backend.equals("postgresql")) {
             if (!trusted(environment)) throw new Failure(Reason.POSTGRESQL_NOT_CONFIGURED);
             var finance = new org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(javax.sql.DataSource.class);
             var status = new StorageStatusService(environment, finance).inspect();
+            if (status.profileState().equals("IDENTITY_MISMATCH")) throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
             Reason reason = switch (status.connection()) {
                 case "AUTHENTICATION_FAILED" -> Reason.AUTHENTICATION_FAILED;
                 case "CONNECTION_FAILED" -> Reason.CONNECTION_FAILED;
@@ -608,8 +685,15 @@ public final class TrustedDatabaseConfiguration {
     }
     private static final class Source extends PropertySource<State> {
         final boolean finance;
-        Source(Values values) { this(values, false); }
-        Source(Values values, boolean finance) { super(finance ? "trustedWindowsFinance" : NAME, new State(values)); this.finance = finance; }
+        final String sqliteKind;
+        final ProfileDatabaseIdentity identity;
+        Source(Values values, boolean finance) { this(values, finance, null, null); }
+        Source(Values values, boolean finance, String sqliteKind, ProfileDatabaseIdentity identity) {
+            super(finance ? "trustedWindowsFinance" : NAME, new State(values));
+            this.finance = finance;
+            this.sqliteKind = sqliteKind;
+            this.identity = identity;
+        }
         @Override public Object getProperty(String name) {
             if (finance) {
                 if (name.equals("workspace.finance.enabled")) return source.values != null;

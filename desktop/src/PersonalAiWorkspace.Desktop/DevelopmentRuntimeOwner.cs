@@ -32,8 +32,8 @@ internal sealed partial class DevelopmentRuntimeOwner : IDisposable
     {
         if(profile.RecoveryActivation is null)return;
         var status=await runtime.GetStorageStatusAsync(cancellation).ConfigureAwait(false);
-        if(status.Backend!="POSTGRESQL"||status.ConfigurationTrust!="TRUSTED_LOCAL"||!status.PostgresqlConfigured||status.Connection!="CONNECTED"
-            ||status.WorkspaceSchema!="V1_V2_READY"||status.KnowledgeSchema!="READY"||status.FinanceEnabled||status.ErrorCode!="NONE")throw new IOException();
+        if (status.ProfileState != "POSTGRESQL" || status.HistoryState != "MIGRATION_PENDING"
+            || status.FinanceEnabled) throw new IOException();
         profile.RecoveryActivation.PublishActive(this);
     }
     internal string? RunningJarSha256

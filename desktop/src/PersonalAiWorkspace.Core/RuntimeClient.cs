@@ -72,8 +72,7 @@ public sealed partial class RuntimeClient : IDisposable
             var status = await GetStorageStatusAsync(cancellationToken);
             if (!ReferenceEquals(generation, Volatile.Read(ref ownedEndpoint)))
                 throw new DesktopException(DesktopError.RuntimeUnavailable);
-            if (status.Backend != "POSTGRESQL" || status.ConfigurationTrust != "TRUSTED_LOCAL"
-                || status.Connection != "CONNECTED" || status.ErrorCode != "NONE") throw Invalid();
+            if (status.ProfileState != "POSTGRESQL" || status.HistoryState != "UNAVAILABLE") throw Invalid();
             return;
         }
 #endif

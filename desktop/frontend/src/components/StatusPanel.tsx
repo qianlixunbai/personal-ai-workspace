@@ -56,13 +56,13 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
   const data = storage.value
   const storageUnavailable = unavailable(storage)
   const storageSummary = storageUnavailable ?? (!connectionConfirmed ? unknown('连接待重新确认', '当前存储可用性未知，请先核对连接。')
-    : data?.backend === 'SQLITE' ? unknown('当前使用 SQLite', '已确认当前存储方式，尚未验证 SQLite 的全部读写功能。')
+    : !data?.profileState ? unknown('旧版存储状态', '当前 Runtime 未报告工作区身份与问答历史位置。')
+    : data.profileState === 'UNVERIFIED' ? attention('存储身份待核对', '请在存储设置核对数据库连接和结构。')
+    : data.backend === 'SQLITE' ? unknown('当前使用 SQLite', '已确认当前存储方式，尚未验证 SQLite 的全部读写功能。')
     : data?.backend !== 'POSTGRESQL' ? attention('存储配置不受支持', '请到存储设置核对配置。')
-    : data.errorCode !== 'NONE' || data.configurationTrust !== 'TRUSTED_LOCAL' || data.connection !== 'CONNECTED'
+    : data.profileState !== 'POSTGRESQL'
       ? attention('PostgreSQL 需要处理', `检查码：${data.errorCode}；连接：${data.connection}。请核对配置、权限与结构。`)
-      : data.workspaceSchema !== 'V1_V2_READY' || data.knowledgeSchema !== 'READY'
-        ? attention('PostgreSQL 结构待准备', `Workspace：${data.workspaceSchema}；Knowledge：${data.knowledgeSchema}。请核对功能所需结构，初始化与迁移仍需独立确认。`)
-      : observed('PostgreSQL 本次可连接', `Workspace：${data.workspaceSchema}；Knowledge：${data.knowledgeSchema}。连接成功不证明所有功能读写正常。`))
+      : observed('PostgreSQL 身份已核对', data.historyState === 'MIGRATION_PENDING' ? '知识问答历史仍在本地 SQLite，尚未迁入 PostgreSQL。' : '受限会话未启用问答历史。'))
   const modelUnavailable = unavailable(model)
   const m = model.value
   const modelSummary = modelUnavailable ?? (!connectionConfirmed ? unknown('连接待重新确认', '请先核对 Runtime 与原生认证，再只读检查模型。')
@@ -77,8 +77,7 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
   const indexState = connectionConfirmed ? index.value?.state : undefined
   const indexLabel = indexState ? { READY: '检查时可用', BUILDING: '检查时正在重建', FAILED: '重建失败，请手动复查', STALE: '等待重建' }[indexState] : '待确认，请到知识库的“查找资料”复查'
   const dataFresh = !storageUnavailable && connectionConfirmed
-  const pgSchemasReady = dataFresh && data?.backend === 'POSTGRESQL' && data.configurationTrust === 'TRUSTED_LOCAL'
-    && data.connection === 'CONNECTED' && data.errorCode === 'NONE' && data.workspaceSchema === 'V1_V2_READY' && data.knowledgeSchema === 'READY'
+  const pgSchemasReady = dataFresh && data?.profileState === 'POSTGRESQL'
   return <section className="card workspace-status" aria-labelledby="workspace-status-title">
     <h2 id="workspace-status-title" tabIndex={-1}>工作区状态总览</h2>
     <p className="hint">检查结果一分钟后过期。可在各项设置中重新检查，重连会话会清空记录。</p>

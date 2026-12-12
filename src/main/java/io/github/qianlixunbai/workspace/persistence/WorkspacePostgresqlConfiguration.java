@@ -13,7 +13,26 @@ public class WorkspacePostgresqlConfiguration {
     javax.sql.DataSource runtimeDataSource(Environment environment)throws java.io.IOException {
         var data=workspacePostgresqlDataSource(environment);
         var activation=io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime();
-        return activation==null?data:activation.bindDataSource(data);
+        if (activation != null) return activation.bindDataSource(data);
+        if (!TrustedDatabaseConfiguration.trusted(environment)) return data;
+        // The preflight connection is not the physical connection used by a store.
+        return new org.springframework.jdbc.datasource.AbstractDataSource() {
+            public java.sql.Connection getConnection() throws java.sql.SQLException {
+                try { TrustedDatabaseConfiguration.requireCurrent(environment); }
+                catch (java.io.IOException invalid) { throw new java.sql.SQLException("Profile binding unavailable"); }
+                var db = data.getConnection();
+                try {
+                    if (!TrustedDatabaseConfiguration.matches(environment, db)) throw new java.sql.SQLException("Profile binding changed");
+                    return db;
+                } catch (java.sql.SQLException | RuntimeException failure) {
+                    db.close();
+                    throw failure;
+                }
+            }
+            public java.sql.Connection getConnection(String user, String password) throws java.sql.SQLException {
+                throw new java.sql.SQLException("Alternate credentials forbidden");
+            }
+        };
     }
     // Read-only configuration inspection also uses this factory. It must never consume the
     // actual Runtime bean's once-only initialization boundary or release maintenance locks.

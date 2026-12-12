@@ -81,6 +81,11 @@ public class PersonalAiWorkspaceApplication {
 
 	/** Shared real application startup; maintenance does not substitute a reduced test context. */
 	public static org.springframework.context.ConfigurableApplicationContext startRuntime(String[] args)throws java.io.IOException {
+		return startRuntime(args, null);
+	}
+
+	static org.springframework.context.ConfigurableApplicationContext startRuntime(String[] args,
+			io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.LegacyConsent consent) throws java.io.IOException {
 		io.github.qianlixunbai.workspace.security.WindowsNativeGate.admit();
 		io.github.qianlixunbai.workspace.security.WindowsNativeGate.requireRuntimeArguments(args);
 		var app=new SpringApplication(PersonalAiWorkspaceApplication.class);
@@ -88,7 +93,7 @@ public class PersonalAiWorkspaceApplication {
 			var source=io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.load();
 			var finance=io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.loadFinance();
 			app.addInitializers(context->{try{
-				io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.install(context.getEnvironment(),source);
+				io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.installRuntime(context.getEnvironment(),source,consent);
 				io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfiguration.installFinance(context.getEnvironment(),finance);
 			}catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}});
 		}

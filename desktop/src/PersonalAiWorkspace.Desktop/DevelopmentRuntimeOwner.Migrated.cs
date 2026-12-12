@@ -52,9 +52,8 @@ internal sealed partial class DevelopmentRuntimeOwner
             await runtime.CheckHealthAsync(lifetime.Token).ConfigureAwait(false);
             await runtime.CheckCredentialAsync(lifetime.Token).ConfigureAwait(false);
             var storage = await runtime.GetStorageStatusAsync(lifetime.Token).ConfigureAwait(false);
-            if(storage.Backend!="POSTGRESQL"||storage.Connection!="CONNECTED"||storage.ConfigurationTrust!="TRUSTED_LOCAL"
-                ||storage.WorkspaceSchema!="V1_V2_READY"||storage.KnowledgeSchema!="READY"||storage.FinanceEnabled
-                ||storage.ErrorCode!="NONE"||session.RuntimeProcess.HasExited)throw new IOException();
+            if (storage.ProfileState != "POSTGRESQL" || storage.HistoryState != "UNAVAILABLE"
+                || storage.FinanceEnabled || session.RuntimeProcess.HasExited) throw new IOException();
             lifetime.Token.ThrowIfCancellationRequested();
             State("READY");
             await session.RuntimeProcess.WaitForExitAsync(lifetime.Token).ConfigureAwait(false);

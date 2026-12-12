@@ -28,12 +28,12 @@ public final class NativeDatabaseSetup {
             if (action.equals("SAVE!\n") && configured()) {
                 reply(output, "ALREADY_CONFIGURED"); return 0;
             }
-            var source = TrustedDatabaseConfiguration.parse(configuration);
+            var source = TrustedDatabaseConfiguration.candidate(configuration);
             var environment = new StandardEnvironment();
             // Reuse the real read-only connection / role / V1+V2 schema preflight. No Flyway.
             TrustedDatabaseConfiguration.install(environment, source);
             if (action.equals("SAVE!\n")) {
-                TrustedDatabaseConfiguration.create(configuration); // Original Gate / DPAPI / private CREATE_NEW contract.
+                TrustedDatabaseConfiguration.save(configuration, source); // Original Gate / DPAPI / private CREATE_NEW contract.
                 var loaded = TrustedDatabaseConfiguration.load();
                 for (String field : new String[]{"url", "username", "password"})
                     if (!java.util.Objects.equals(source.getProperty("workspace.persistence.postgresql." + field),
