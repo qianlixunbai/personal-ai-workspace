@@ -61,7 +61,7 @@ export function KnowledgeVersionComparison({ bridge, detail, enabled, disabled, 
         const content = <><p>{part.removed ? '− 删除' : part.added ? '+ 新增' : '= 未变'} · 版本 {revision} · 从第 {part.removed ? part.oldLine : part.newLine} 行起 · {part.count} 行</p>
           <pre tabIndex={0}>{part.value}</pre>{!part.value.endsWith('\n') && <p className="hint">此段末尾没有换行符。</p>}
           <button disabled={!enabled || disabled || busy} onClick={() => { void open(revision, offset) }}>打开版本 {revision} 第 {part.removed ? part.oldLine : part.newLine} 行原文</button></>
-        return part.added || part.removed ? <div className="knowledge-comparison-change" key={index}>{content}</div> : <details key={index}><summary>未变的 {part.count} 行（展开查看）</summary>{content}</details>
+        return part.added || part.removed ? <div className="knowledge-comparison-change" data-change={part.removed ? 'removed' : 'added'} key={index}>{content}</div> : <details key={index}><summary>未变的 {part.count} 行（展开查看）</summary>{content}</details>
       })}
     </section>}
   </details>

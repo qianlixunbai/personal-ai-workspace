@@ -3,16 +3,17 @@ import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceAnnual as Annual } from '../bridge/financeAnalytics'
 import { invalidFinanceIdentity, type FinanceIntent } from '../pages/financeNavigation'
 import { FinanceCashChart, FinanceDonut } from './FinanceCharts'
-import { FinanceDashboard } from './FinanceDashboard'
+import { FinanceDashboard, financeUnavailable } from './FinanceDashboard'
+import { FinanceAmount } from './FinanceAmount'
 
 type Navigate = (intent: FinanceIntent, month: string, annualYear?: number | undefined) => void
 export function FinanceDashboardView({ bridge, enabled, openSettings, navigate, invalidateNavigation, initialMonth = '', initialAnnualYear }: { bridge: WorkspaceClient; enabled: boolean; openSettings: () => void; navigate: Navigate; invalidateNavigation: () => void; initialMonth?: string; initialAnnualYear?: number | undefined }) {
   const [annual, setAnnual] = useState(initialAnnualYear !== undefined)
-  return <><div className="finance-analysis-tabs" role="group" aria-label="财务分析视图"><button className="secondary" aria-pressed={!annual} onClick={() => setAnnual(false)}>财务总览</button><button className="secondary" aria-pressed={annual} onClick={() => setAnnual(true)}>年度分析 · Annual Review</button></div>
-    {annual ? <FinanceAnnual bridge={bridge} enabled={enabled} navigate={navigate} invalidateNavigation={invalidateNavigation} initialYear={initialAnnualYear ?? 0} initialMonth={initialMonth} />
+  return <><div className="finance-analysis-tabs" role="group" aria-label="财务分析视图"><button className="secondary" aria-pressed={!annual} onClick={() => setAnnual(false)}>本月概览</button><button className="secondary" aria-pressed={annual} onClick={() => setAnnual(true)}>年度分析</button></div>
+    {annual ? <FinanceAnnual bridge={bridge} enabled={enabled} openSettings={openSettings} navigate={navigate} invalidateNavigation={invalidateNavigation} initialYear={initialAnnualYear ?? 0} initialMonth={initialMonth} />
       : <FinanceDashboard bridge={bridge} enabled={enabled} openSettings={openSettings} navigate={navigate} invalidateNavigation={invalidateNavigation} initialMonth={initialMonth} />}</>
 }
-function FinanceAnnual({ bridge, enabled, navigate, invalidateNavigation, initialYear, initialMonth }: { bridge: WorkspaceClient; enabled: boolean; navigate: Navigate; invalidateNavigation: () => void; initialYear: number; initialMonth: string }) {
+function FinanceAnnual({ bridge, enabled, openSettings, navigate, invalidateNavigation, initialYear, initialMonth }: { bridge: WorkspaceClient; enabled: boolean; openSettings: () => void; navigate: Navigate; invalidateNavigation: () => void; initialYear: number; initialMonth: string }) {
   const [value, setValue] = useState<Annual | null>(null), [year, setYear] = useState(initialYear), [month, setMonth] = useState(initialMonth)
   const [working, setWorking] = useState(false), [error, setError] = useState(''), [runtimeReady, setRuntimeReady] = useState(0)
   const generation = useRef(0), inFlight = useRef(false), detail = useRef<HTMLHeadingElement>(null), opener = useRef<HTMLElement | null>(null)
@@ -28,7 +29,7 @@ function FinanceAnnual({ bridge, enabled, navigate, invalidateNavigation, initia
     inFlight.current = true; const current = ++generation.current; setWorking(true); setError(''); setValue(null); setYear(next)
     try {
       const status = await bridge.financeOverview(); if (current !== generation.current) return
-      if (status.state !== 'READY') { setMonth(''); invalidateNavigation(); setError(`年度读取不可用 · ${status.state}`); return }
+      if (status.state !== 'READY') { setMonth(''); invalidateNavigation(); setError(financeUnavailable[status.state][1]); return }
       const result = await bridge.financeAnnual(next); if (current !== generation.current) return
       setValue(result); setYear(result.year)
     } catch (p) { if (current === generation.current) { setError(p instanceof Error ? p.message : '年度读取失败。'); if (invalidFinanceIdentity(p)) { setMonth(''); invalidateNavigation() } } }
@@ -40,14 +41,17 @@ function FinanceAnnual({ bridge, enabled, navigate, invalidateNavigation, initia
   const flow = value?.months.find(m => m.month === month && m.state === 'OBSERVED')
   const transactions = (type: 'INCOME' | 'EXPENSE') => { if (flow && value) navigate({ source: 'dashboard', target: 'transactions', query: { page: 0, size: 10, accountId: '', startDate: flow.month + '-01', endDate: '', type, cashFlowMonth: flow.month, cashFlowAsOf: value.asOf } }, month, value.year) }
   return <section className="finance-page finance-annual" aria-label="年度财务记录" aria-busy={working}>
-    <div className="dashboard-heading"><div><h2>年度财务记录 <span>· Annual Review</span></h2><p role="status">{working ? '正在验证身份并重建年度统计…' : value ? `${value.year} 年 · 普通 CNY 收入与支出` : '等待年度读取'}</p></div><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh(year) }}>刷新年度</button></div>
-    {error && <div className="error" role="alert"><p>{error}</p><button disabled={!enabled || working} onClick={() => { void refresh(year) }}>重试年度</button></div>}
+    <div className="dashboard-heading"><div><h2 className="sr-only">年度财务记录</h2><p role="status">{working ? '正在验证身份并重建年度统计…' : value ? `${value.year} 年 · 普通 CNY 收入与支出` : error ? '未能读取年度统计' : '等待年度读取'}</p></div><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh(year) }}>刷新年度</button></div>
+    {error && <div className="error" role="alert"><p>{error}</p><div className="dashboard-actions">
+      <button disabled={!enabled || working} onClick={() => { void refresh(year) }}>重试年度</button>
+      <button onClick={openSettings}>财务连接与身份绑定</button>
+    </div></div>}
     {value && <><div className="card finance-year-toolbar"><div className="finance-toolbar">
       <button className="secondary" disabled={working || value.year <= 1900} onClick={() => changeYear(value.year - 1)}>上一年</button>
       <label>财务年份<select aria-label="财务年份" value={value.year} disabled={working} onChange={e => changeYear(Number(e.target.value))}>{[...new Set([...value.years, value.year])].sort((a, b) => b - a).map(y => <option key={y} value={y}>{y} 年{y === value.currentYear ? ' · 当前年' : ''}</option>)}</select></label>
       <button className="secondary" disabled={working || value.year >= value.currentYear} onClick={() => changeYear(value.year + 1)}>下一年</button><button className="text-button" disabled={working || value.year === value.currentYear} onClick={() => changeYear(0)}>返回当前年</button>
     </div><p className="hint">有记录的年份来自当前用户已发生的普通 CNY 收支；可逐年查看空年。支持 1900–2199，未来年份不开放。当前年截至 {value.asOf}（不含）· {value.businessZone}。</p></div>
-      <dl className="annual-metrics">{[['年度收入', value.income, 'income'], ['年度支出', value.expense, 'expense'], ['年度净现金流', value.net, 'net'], ['合格收支交易数', value.transactionCount, 'count']].map(([title, amount, tone]) => <div className={`metric-card metric-${tone}`} key={title}><dt>{title}</dt><dd>{amount}{tone === 'count' ? ' 笔' : ' CNY'}</dd></div>)}</dl>
+      <dl className="annual-metrics">{([['年度收入', value.income, 'income'], ['年度支出', value.expense, 'expense'], ['年度净现金流', value.net, value.net.startsWith('-') ? 'expense' : 'net'], ['合格收支交易数', value.transactionCount, 'count']] as const).map(([title, amount, tone]) => <div className={`metric-card metric-${tone}`} key={title}><dt>{title}</dt><dd><FinanceAmount value={amount} /> <small>{tone === 'count' ? '笔' : 'CNY'}</small></dd></div>)}</dl>
       <section className="card"><div className="card-heading"><h3>{value.year} 年 · 十二个月收支</h3><span className="period-label">CNY · {value.year === value.currentYear ? '年内截至当前' : '历史年度'}</span></div><FinanceCashChart months={value.months} plot={value.plot} selected={month} onSelect={choose} label="年度十二个月收支" /></section>
       {flow && <section className="card cash-flow-detail" onKeyDown={e => { if (e.key === 'Escape') close() }}><div className="card-heading"><h3 ref={detail} tabIndex={-1}>{flow.month} 月度收支明细</h3><button className="secondary" onClick={close}>关闭年度月份明细</button></div>
         <dl className="finance-summary"><div><dt>收入</dt><dd className="finance-amount">{flow.income} CNY</dd></div><div><dt>支出</dt><dd className="finance-amount">{flow.expense} CNY</dd></div><div><dt>净现金流</dt><dd className="finance-amount">{flow.net} CNY</dd></div><div><dt>交易数</dt><dd>{flow.transactionCount}</dd></div></dl>

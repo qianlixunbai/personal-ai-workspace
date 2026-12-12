@@ -116,7 +116,7 @@ export function KnowledgeBatchImport({ bridge, enabled, visible, onActive, chang
   const unresolved = rows.some(row => row.state === 'UNKNOWN' || processing(row.job))
   return <section className="card" aria-label="批量导入资料">
     <h3>批量导入资料</h3>
-    <p className="hint">一次最多 10 份，正文合计不超过 32 MiB。Word / PDF 先逐份确认摘录。清单只保留在当前窗口；每份处理完成后再导入下一份。</p>
+    <p className="hint">一次最多 10 份，正文合计不超过 32 MiB。Word / PDF 先逐份确认摘录。文件按顺序导入，切换视图会暂停后续上传。清单仅保留在当前窗口。</p>
     <button disabled={!enabled || !visible || busy || !!rows.length || selectionUnknown} onClick={() => { void choose() }}>选择多份文件…</button>
     {rows.length > 0 && <>
       <ul aria-label="待导入清单">{rows.map(row => <li key={row.requestId}>

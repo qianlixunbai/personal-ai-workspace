@@ -29,11 +29,13 @@ export function MemoryMergeReview({ base, draft, latest, enabled, apply }: {
       {conflicts.map(({ id, label, part }) => <section key={id} aria-label={`${label}冲突`}>
         <h4>{label}</h4>
         <details><summary>最初加载的原文</summary><pre dir="auto">{part.base || '（空）'}</pre></details>
-        <p>本地修改</p><pre dir="auto">{part.local || '（删除此段）'}</pre>
-        <p>最新已存修改</p><pre dir="auto">{part.latest || '（删除此段）'}</pre>
-        <div className="operation-actions">
-          <button disabled={!enabled} onClick={() => setChoices(value => ({ ...value, [id]: part.local }))}>保留本地修改</button>
-          <button disabled={!enabled} onClick={() => setChoices(value => ({ ...value, [id]: part.latest }))}>采用最新修改</button>
+        <div className="memory-compare">
+          <div><p>本地修改</p><pre dir="auto">{part.local || '（删除此段）'}</pre>
+            <button aria-pressed={choices[id] === part.local} disabled={!enabled} onClick={() => setChoices(value => ({ ...value, [id]: part.local }))}>保留本地修改</button>
+          </div>
+          <div><p>最新已存修改</p><pre dir="auto">{part.latest || '（删除此段）'}</pre>
+            <button aria-pressed={choices[id] === part.latest} disabled={!enabled} onClick={() => setChoices(value => ({ ...value, [id]: part.latest }))}>采用最新修改</button>
+          </div>
         </div>
         {id !== 'type' && <label>{label}合并结果<textarea disabled={!enabled} value={choices[id] ?? ''} onChange={event => setChoices(value => ({ ...value, [id]: event.target.value }))} /></label>}
         <p className="hint">{choices[id] === undefined ? '尚未选择；可选择一边或手工填写保留的内容。' : '已处理，可继续修改。空内容表示删除这部分。'}</p>

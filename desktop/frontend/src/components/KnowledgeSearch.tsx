@@ -8,6 +8,7 @@ import type { KnowledgeAnswerCitation } from '../bridge/knowledgeAnswer'
 import { KnowledgeSourceAnswers } from './KnowledgeSourceAnswers'
 import { KnowledgeSearchWorkset } from './KnowledgeSearchWorkset'
 import { worksetDraftKey } from './knowledgeWorksetReview'
+import { Icon } from './Icon'
 
 const labels = { READY: '可用', BUILDING: '正在重建', STALE: '等待重建', FAILED: '重建失败' }
 type SearchGroup = KnowledgeSearchSource & { hits: KnowledgeSearchHit[] | null; error: string | null }
@@ -90,21 +91,20 @@ export function KnowledgeSearch({ bridge, enabled, visible, corpusEpoch, open, o
     <p className="knowledge-snippet"><HighlightedText text={hit.snippet} ranges={hit.highlightRanges} /></p><button disabled={!enabled || busy} onClick={() => { void open(hit) }}>打开此位置</button>
   </li>)}</ol>
   return <section className="card knowledge-search" aria-labelledby="knowledge-search-title">
-    <div className="knowledge-search-tools"><h2 id="knowledge-search-title">查找资料</h2><p id="knowledge-search-help" className="sr-only">输入关键词，查找使用中的文档。</p>
+    <div className="knowledge-search-tools"><h2 id="knowledge-search-title"><Icon name="search" />查找资料</h2><p id="knowledge-search-help" className="sr-only">输入关键词，查找使用中的文档。</p>
     <form onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onSubmit={e => { e.preventDefault(); void search() }}><label className="sr-only" htmlFor="knowledge-search-query">检索关键词</label>
-      <input id="knowledge-search-query" placeholder="检索关键词" aria-describedby="knowledge-search-help" ref={input} value={query} disabled={!enabled || busy} autoComplete="off" spellCheck={false} onChange={e => { generation.current++; setQuery(e.target.value); setResult(null); setGroups(null); setError(''); setNotice('') }} />
-      <button type="submit" disabled={!enabled || busy || !query.trim() || sources?.length === 0 || sources?.some(source => source.unavailableReason)}>检索</button></form></div>
+      <input id="knowledge-search-query" placeholder="查找正文中的关键词" aria-describedby="knowledge-search-help" ref={input} value={query} disabled={!enabled || busy} autoComplete="off" spellCheck={false} onChange={e => { generation.current++; setQuery(e.target.value); setResult(null); setGroups(null); setError(''); setNotice('') }} />
+      <button className="primary" type="submit" disabled={!enabled || busy || !query.trim() || sources?.length === 0 || sources?.some(source => source.unavailableReason)}>检索</button></form></div>
     <KnowledgeSearchScopePicker sources={sources} current={currentDocument} disabled={!enabled || busy} change={next => { generation.current++; setSources(next); setResult(null); setGroups(null); setError(''); setNotice('') }} />
     <KnowledgeSearchWorkset bridge={bridge} query={query} sources={sources} enabled={enabled && !busy} visible={visible} corpusEpoch={corpusEpoch} restore={(nextQuery, nextSources, expected) => {
       if (!available.current || actionLock.current || draftKey.current !== expected) return false
       generation.current++; setQuery(nextQuery); setSources(nextSources); setResult(null); setGroups(null); setError(''); setNotice('已恢复明确版本清单，尚未查询；未通过核对的项目需要先处理。')
       return true
     }} />
-    <p className="hint">切换页面保留本次关键词、所选版本和结果，暂停后续读取；不会自动刷新或扩展范围。保留的结果来自各次查询，返回后可重新检索核对最新状态。关闭应用或连接会话更换会清空这些临时内容。</p>
+    <p className="hint">切换视图会暂停后续读取，保留关键词、版本与结果。返回后需主动检索以核对最新状态。关闭应用或连接会话更换会清空这些内容。</p>
     {busy && <button onClick={pause}>暂停后续检索</button>}
     {!busy && groups?.some(group => group.hits === null) && <button disabled={!enabled || !visible || status?.state !== 'READY'} onClick={() => { void search(true) }}>继续未完成查询</button>}
     {notice && <p role="status">{notice}</p>}
-    <KnowledgeSourceAnswers bridge={bridge} enabled={enabled} visible={visible} sources={sources} searchQuery={query} open={openCitation} />
     <div className="knowledge-search-meta"><p role="status" aria-live="polite">索引：{status ? labels[status.state] : '等待状态'}{busy ? ' · 正在处理' : ''}</p>
     {status?.state === 'BUILDING' && <p role="progressbar" aria-label="关键词索引重建">索引正在重建，完成后请显式检索。</p>}
     <details className="input-details"><summary>检索说明与索引维护</summary><p className="hint">所有关键词需出现在同一片段中；只检索当前可用版本，关键词仅保留在本页。</p><button disabled={!enabled || busy} onClick={() => { void rebuild() }}>重建关键词索引</button></details></div>
@@ -123,5 +123,6 @@ export function KnowledgeSearch({ bridge, enabled, visible, corpusEpoch, open, o
           : hitsList(group.hits, `${group.title} 的检索结果`)}
       </section>)}
     </>}
+    <KnowledgeSourceAnswers bridge={bridge} enabled={enabled} visible={visible} sources={sources} searchQuery={query} open={openCitation} />
   </section>
 }

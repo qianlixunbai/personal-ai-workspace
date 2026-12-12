@@ -11,6 +11,7 @@ import { readAuthorizedAnswerHistory } from './memoryAnswerSource'
 import { KnowledgeAnswerHistorySearch } from './KnowledgeAnswerHistorySearch'
 import { KnowledgeResearchNotebook } from './KnowledgeResearchNotebook'
 import { KnowledgeAnswerRecheck } from './KnowledgeAnswerRecheck'
+import { Icon } from './Icon'
 
 export function KnowledgeAnswer({ bridge, enabled, visible, open, currentDocument, onMemoryDraft }: { bridge: WorkspaceClient; enabled: boolean; visible: boolean; open: (citation: KnowledgeAnswerCitation) => Promise<void>; currentDocument?: KnowledgeDocument | undefined; onMemoryDraft?: ((content: string, role: 'ASSISTANT') => void) | undefined }) {
   const [scope, setScope] = useState<KnowledgeScope | null>(null), [scopeTitle, setScopeTitle] = useState('')
@@ -28,6 +29,8 @@ export function KnowledgeAnswer({ bridge, enabled, visible, open, currentDocumen
   const [answerInput, setAnswerInput] = useState<{ question: string; query: string; scope: KnowledgeScope | null } | null>(null)
   const savedDraft = useRef<{ question: string; query: string; scope: KnowledgeScope | null }>({ question: '', query: '', scope: null })
   const generation = useRef(0), composing = useRef(false), actionLock = useRef(false)
+  const historyPanel = useRef<HTMLDetailsElement>(null)
+  const questionField = useRef<HTMLTextAreaElement>(null)
   const active = task?.status === 'QUEUED' || task?.status === 'RUNNING' || !!knownTaskId && !task
   const dirty = question !== savedDraft.current.question || query !== savedDraft.current.query || scope?.documentId !== savedDraft.current.scope?.documentId || scope?.sourceRevision !== savedDraft.current.scope?.sourceRevision
   const clear = () => { generation.current++; composing.current = false; actionLock.current = false; cancelledIds.current.clear(); setKnownTaskId(null); setCancelRequested(false); savedDraft.current = { question: '', query: '', scope: null }; setPendingHistory(null); setConfirmNew(false); setUnknownSubmission(false); setAnswerInput(null); setQuestion(''); setQuery(''); setTask(null); setBusy(false); setError(''); setHistory(null); setDeleteId(null); setScope(null); setScopeTitle(''); setExportNotice('') }
@@ -105,7 +108,17 @@ export function KnowledgeAnswer({ bridge, enabled, visible, open, currentDocumen
   const readHistory = async (id: string) => {
     if (!enabled || !visible || busy || active || actionLock.current) return
     const epoch = ++generation.current; actionLock.current = true; setBusy(true); setError(''); setDeleteId(null)
-    try { const result = await readAuthorizedAnswerHistory(bridge, id, () => { if (epoch !== generation.current) throw new Error('问答读取已失效') }); if (epoch === generation.current) { savedDraft.current = { question: result.question, query: result.query, scope: result.scope ?? null }; setAnswerInput(savedDraft.current); setQuestion(result.question); setQuery(result.query); setTask(result.task); setKnownTaskId(id); setCancelRequested(cancelledIds.current.has(id)); setScope(result.scope ?? null); setScopeTitle(result.task.result?.citations[0]?.title ?? '') } }
+    try {
+      const result = await readAuthorizedAnswerHistory(bridge, id, () => { if (epoch !== generation.current) throw new Error('问答读取已失效') })
+      if (epoch !== generation.current) return
+      savedDraft.current = { question: result.question, query: result.query, scope: result.scope ?? null }
+      setAnswerInput(savedDraft.current); setQuestion(result.question); setQuery(result.query); setTask(result.task); setKnownTaskId(id)
+      setCancelRequested(cancelledIds.current.has(id)); setScope(result.scope ?? null); setScopeTitle(result.task.result?.citations[0]?.title ?? '')
+      if (historyPanel.current) {
+        historyPanel.current.open = false
+        historyPanel.current.querySelector('summary')?.focus()
+      }
+    }
     catch (e) { if (epoch === generation.current) setError(e instanceof Error ? e.message : '读取历史回答失败。') }
     finally { if (epoch === generation.current) { actionLock.current = false; setBusy(false) } }
   }
@@ -135,42 +148,46 @@ export function KnowledgeAnswer({ bridge, enabled, visible, open, currentDocumen
     finally { if (epoch === generation.current) { actionLock.current = false; setBusy(false) } }
   }
   return <section className="card knowledge-answer" aria-labelledby="knowledge-answer-title">
-    <h2 id="knowledge-answer-title">基于文档回答</h2>
+    <div className="card-heading"><h2 id="knowledge-answer-title"><Icon name="sparkles" />基于文档回答</h2>
+      <button disabled={!enabled || busy || active || unknownSubmission} onClick={() => { if (question || query || scope || task) setConfirmNew(true); else { newQuestion(); questionField.current?.focus() } }}><Icon name="plus" />开始新问题</button>
+    </div>
     <KnowledgeScopePicker scope={scope} title={scopeTitle} current={currentDocument} disabled={!enabled || busy || active} change={(next, title) => { setScope(next); setScopeTitle(title) }} />
-    <p className="hint">输入问题和关键词，从匹配的可用文档中寻找答案，并附上引用来源。首个长片段可能改用相关句子及相邻上下文；预算不足时会拒绝回答。关键词不会自动改写。</p>
-    <p className="hint">问题、回答和引用保存在本机当前资料配置中，重启后可查看，最多 1000 条。现有备份不包含问答历史；删除源文档后，其历史引用可能无法打开。历史不会自动用于新问题或重新执行。</p>
-    <button disabled={!enabled || busy || active} onClick={() => { void loadHistory(0, null) }}>查看问答历史</button>
-    <KnowledgeAnswerHistorySearch id="knowledge-history-query" value={historySearch} change={setHistorySearch} disabled={!enabled || !visible || busy || active} run={value => { void loadHistory(0, value) }} />
-    <button disabled={!enabled || busy || active || unknownSubmission} onClick={() => { if (question || query || scope || task) setConfirmNew(true); else newQuestion() }}>开始新问题</button>
-    <p className="hint">切换工作区页面会保留当前问题、范围和回答；返回后继续核对处理中任务。关闭应用或连接会话重建不会保留未提交草稿。离开页面不表示任务已取消。</p>
     {unknownSubmission && <p role="alert">本次提交结果未确认，本页已阻止重复提交。可查看历史记录并到设置检查运行状态；相同问题的旧记录不能证明本次任务已完成。</p>}
     {confirmNew && <ConfirmationDialog title="开始新问题？" confirmText="清空当前问题" cancel={() => setConfirmNew(false)} confirm={newQuestion}>
       <p>清空当前问题、关键词、资料范围和页面中的回答。已经保存的问答历史保留，不会提交或重新生成回答。</p>
     </ConfirmationDialog>}
+    <details ref={historyPanel} className="knowledge-history" onToggle={e => { if (!e.currentTarget.open) setDeleteId(null) }}>
+    <summary><Icon name="clock" />问答历史与研究笔记</summary>
+    <p className="hint">当前工作区最多保留 1000 条问答及引用。知识库单独备份不含问答历史，删除源文档后可能无法打开历史引用。读取历史不会自动提问。</p>
+    <button disabled={!enabled || busy || active} onClick={() => { void loadHistory(0, null) }}>查看问答历史</button>
+    <KnowledgeAnswerHistorySearch id="knowledge-history-query" value={historySearch} change={setHistorySearch} disabled={!enabled || !visible || busy || active} run={value => { void loadHistory(0, value) }} />
     {history && <section aria-label="问答历史"><p>{historyQuery !== null ? `匹配“${historyQuery}” · ` : ''}共 {history.total} 条，第 {history.page + 1} 页</p>
       {history.items.length === 0 && <p>{historyQuery !== null ? '没有匹配的问答记录' : '暂无问答记录'}</p>}
       <ul>{history.items.map(row => <li key={row.taskId}>
         <button disabled={!enabled || busy || active} onClick={() => { if (dirty) setPendingHistory(row.taskId); else void readHistory(row.taskId) }}>{row.question}</button>
-        <span> · {new Date(row.createdAt).toLocaleString()} · {({ QUEUED: '尚未完成', SUCCEEDED: '已完成', FAILED: '未完成', CANCELLED: '已取消', TIMED_OUT: '已超时' } as Record<string, string>)[row.status]}</span>
-        <button aria-label={`删除记录：${row.question}`} disabled={!enabled || busy || active || row.status === 'QUEUED'} onClick={() => setDeleteId(row.taskId)}>删除记录</button>
+        <span>{new Date(row.createdAt).toLocaleString()} · {({ QUEUED: '尚未完成', SUCCEEDED: '已完成', FAILED: '未完成', CANCELLED: '已取消', TIMED_OUT: '已超时' } as Record<string, string>)[row.status]}</span>
+        <button className="destructive" aria-label={`删除记录：${row.question}`} disabled={!enabled || busy || active || row.status === 'QUEUED'} onClick={() => setDeleteId(row.taskId)}>删除记录</button>
       </li>)}</ul>
       <button disabled={!enabled || busy || active || history.page === 0} onClick={() => { void loadHistory(history.page - 1) }}>上一页问答</button>
       <button disabled={!enabled || busy || active || (history.page + 1) * history.limit >= history.total} onClick={() => { void loadHistory(history.page + 1) }}>下一页问答</button>
-      {deleteId && <div role="group" aria-label="确认删除问答"><p>删除这条问题、回答和引用记录？源文档会保留。</p><button disabled={!enabled || busy || active} onClick={() => { void removeHistory() }}>确认删除问答</button><button disabled={busy} onClick={() => setDeleteId(null)}>保留记录</button></div>}
+      {deleteId && <div role="group" aria-label="确认删除问答"><p><bdi>{history.items.find(row => row.taskId === deleteId)?.question}</bdi></p><p>删除这条问题、回答和引用记录？源文档会保留。</p><button className="destructive" disabled={!enabled || busy || active} onClick={() => { void removeHistory() }}>确认删除问答</button><button disabled={busy} onClick={() => setDeleteId(null)}>保留记录</button></div>}
     </section>}
     <KnowledgeResearchNotebook bridge={bridge} rows={history?.items ?? []} enabled={enabled && !working && !active && !recheckBlocked} visible={visible} onBusy={setResearchBusy} />
-    <KnowledgeAnswerRecheck bridge={bridge} taskId={task?.status === 'SUCCEEDED' ? task.taskId : null}
-      enabled={enabled && !working && !researchBusy && !active && !unknownSubmission} visible={visible} open={open} onBlocked={setRecheckBlocked} />
+    </details>
     {pendingHistory && <ConfirmationDialog title="替换尚未提交的问题草稿？" confirmText="读取历史并替换草稿" cancel={() => setPendingHistory(null)} confirm={() => { const id = pendingHistory; setPendingHistory(null); void readHistory(id) }}>
       <p>当前问题、检索关键词或资料范围有未提交的修改。读取历史成功后会替换这些内容；读取失败仍保留草稿。不会提交问题或重新生成回答。</p>
     </ConfirmationDialog>}
-    <form onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || composing.current)) e.preventDefault() }} onSubmit={e => { e.preventDefault(); void submit() }}>
+    <form className="knowledge-question" onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || composing.current)) e.preventDefault() }} onSubmit={e => { e.preventDefault(); void submit() }}>
       <label htmlFor="knowledge-answer-question">想了解什么</label>
-      <textarea id="knowledge-answer-question" value={question} maxLength={3000} disabled={!enabled || busy || active} autoComplete="off" spellCheck={false} onChange={e => setQuestion(e.target.value)} />
+      <textarea id="knowledge-answer-question" ref={questionField} placeholder="输入问题，回答会附上引用来源" value={question} maxLength={3000} disabled={!enabled || busy || active} autoComplete="off" spellCheck={false} onChange={e => setQuestion(e.target.value)} />
       <label htmlFor="knowledge-answer-query">回答检索关键词</label>
-      <input id="knowledge-answer-query" value={query} disabled={!enabled || busy || active} autoComplete="off" spellCheck={false} onChange={e => setQuery(e.target.value)} />
-      <button type="submit" className="primary" disabled={!enabled || busy || active || unknownSubmission || !question.trim() || !query.trim()}>基于知识回答</button>
+      <input id="knowledge-answer-query" placeholder="输入资料中出现的关键词" value={query} disabled={!enabled || busy || active} autoComplete="off" spellCheck={false} onChange={e => setQuery(e.target.value)} />
+      <button type="submit" className="primary" disabled={!enabled || busy || active || unknownSubmission || !question.trim() || !query.trim()}><Icon name="sparkles" />基于知识回答</button>
     </form>
+    <p className="hint">问题、回答和引用会保存在本机。切换视图会保留草稿，已提交的任务可能继续执行。</p>
+    <details className="input-details"><summary>回答范围与草稿保留</summary>
+      <p className="hint">按输入的关键词原样检索。首个长片段可能仅取相关句子及相邻上下文，预算不足时会拒绝回答。历史不会自动用于新问题。返回后继续核对处理中任务。关闭应用或连接会话重建会清空未提交草稿。</p>
+    </details>
     <p role="status" aria-live="polite">{busy ? '正在处理…' : task?.status === 'QUEUED' ? '回答任务已排队' : task?.status === 'RUNNING' ? '正在生成回答' : task?.status === 'SUCCEEDED' ? '回答完成' : task?.status === 'CANCELLED' ? '回答已取消' : task?.status === 'TIMED_OUT' ? '回答超时' : task?.status === 'FAILED' ? '回答失败' : ''}</p>
     {knownTaskId && <p className="hint">原回答任务 ID：{knownTaskId}{!task ? ' · 返回内容待核对，未采用回答或引用。' : ''}</p>}
     {active && <button disabled={!enabled || busy || cancelRequested} onClick={() => { void cancel() }}>取消知识回答</button>}
@@ -190,9 +207,11 @@ export function KnowledgeAnswer({ bridge, enabled, visible, open, currentDocumen
       </div>}
       <h3>引用来源</h3>
       <p className="hint">以下范围为实际引用的原文片段，不一定是完整文档。请打开来源核对适用条件；源预览可能显示额外上下文。</p>
-      <ol>{task.result.citations.map(c => <li key={`${c.documentId}/${c.sourceRevision}/${c.startOffset}`}><h4>{c.title}</h4>
+      <ol className="knowledge-citations">{task.result.citations.map(c => <li key={`${c.documentId}/${c.sourceRevision}/${c.startOffset}`}><h4>{c.title}</h4>
         <p className="knowledge-location">{c.sourceType} · 源版本 {c.sourceRevision} · 行 {c.startLine}–{c.endLine} · 文本偏移 {c.startOffset}–{c.endOffset}{c.heading ? ` · ${c.heading}` : ''}</p>
-        <button disabled={!enabled || busy} onClick={() => { void open(c) }}>打开引用来源</button>
+        <button disabled={!enabled || busy} onClick={() => { void open(c) }}>打开引用来源<Icon name="arrow" /></button>
       </li>)}</ol></>}
+    <KnowledgeAnswerRecheck bridge={bridge} taskId={task?.status === 'SUCCEEDED' ? task.taskId : null}
+      enabled={enabled && !working && !researchBusy && !active && !unknownSubmission} visible={visible} open={open} onBlocked={setRecheckBlocked} />
   </section>
 }

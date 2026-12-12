@@ -16,7 +16,12 @@ const components: Components = {
   h5: ({ children }) => <h6>{children}</h6>,
   h6: ({ children }) => <h6>{children}</h6>,
   table: ({ children }) => <div className="answer-table" tabIndex={0} role="region" aria-label="回答表格"><table>{children}</table></div>,
-  pre: ({ children }) => <pre tabIndex={0} aria-label="回答代码块">{children}</pre>,
+  pre: ({ children, node }) => {
+    const code = node?.children[0]
+    const language = code?.type === 'element' && Array.isArray(code.properties.className)
+      ? /^language-([a-z0-9_+#.-]{1,24})$/i.exec(String(code.properties.className[0]))?.[1] : null
+    return <div className="answer-code"><span>{language ?? '代码'}</span><pre tabIndex={0} aria-label="回答代码块">{children}</pre></div>
+  },
 }
 const elements = ['p', 'br', 'hr', 'em', 'strong', 'del', 'blockquote', 'ul', 'ol', 'li', 'pre', 'code',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'img', 'input', 'sup', 'section']

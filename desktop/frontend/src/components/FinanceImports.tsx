@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -46,11 +47,10 @@ export function FinanceImports({ bridge, enabled, openSettings }: { bridge: Work
   }
   const r = detail?.receipt
   return <section className="finance-page" aria-label="Import History 只读导入历史" aria-busy={working}>
-    <section className="card"><div className="card-heading"><h2>Import History · 导入历史</h2><button disabled={!enabled || working} onClick={() => { void refresh(0, size, selected, 0, 0) }}>刷新导入历史</button></div>
+    <section className="card"><FinanceHeading title="导入历史" openSettings={openSettings} refreshLabel="刷新导入历史" disabled={!enabled || working} refresh={() => { void refresh(0, size, selected, 0, 0) }} />
       <p role="status">{working ? '正在验证身份并读取导入历史…' : overview ? states[overview.state] : '等待读取导入历史。'}</p>
       {overview?.state === 'READY' && <p>当前 Finance 用户：{overview.username}</p>}
       <p className="hint">只展示已确认的 Batch。Session 是导入会话，Preview 是确认前的预览；Confirmation Receipt 是历史提交证明。未完成、过期或废弃的预览不会出现在这里。</p>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试导入历史</button><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh(page, size, null, 0, 0) }}>返回导入批次列表</button></div>}
     {list && <section className="card"><div className="card-heading"><h2>已确认导入批次</h2><label>每页<select aria-label="每页导入批次数" value={size} disabled={working} onChange={e => { void refresh(0, Number(e.target.value), null, 0, 0) }}><option value={2}>2 条</option><option value={10}>10 条</option><option value={20}>20 条</option></select></label></div>

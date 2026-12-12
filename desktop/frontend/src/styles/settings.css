@@ -1,0 +1,65 @@
+.settings-page { display: grid; grid-template-columns: 180px minmax(0,1fr); gap: 20px; max-width: 1220px; margin-inline: auto; }
+.settings-nav { display: grid; align-self: start; gap: 4px; position: sticky; top: 16px; }
+.settings-nav button { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: transparent; border-color: transparent; text-align: start; font-size: 14px; }
+.settings-nav button .icon { width: 18px; height: 18px; color: var(--muted); }
+.settings-nav [aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.settings-nav [aria-current] .icon { color: inherit; }
+.settings-content { min-width: 0; overflow-wrap: anywhere; }
+.settings-content .card { margin: 0; padding: clamp(18px, 2vw, 32px); animation: reveal .16s ease; }
+.settings-content .hint { margin: 8px 0; font-size: 13px; }
+.settings-content .card > h3 { margin: 22px 0 6px; font-size: 15px; }
+.settings-content .card-heading button .icon { margin-right: 6px; }
+.settings-content h2 { font-size: 19px; margin-bottom: 10px; }
+.settings-content .card-heading h2 { margin: 0; }
+.settings-content .maintenance-row { padding: 14px 18px; }
+.settings-content .maintenance-row button { flex-shrink: 0; }
+.settings-content .input-details, .settings-content .advanced-section { margin: 14px 0 0; color: var(--text); font-size: 13px; border-top: 1px solid var(--border); padding-top: 8px; }
+.settings-content .advanced-section .card-heading { justify-content: start; margin: 10px 0; }
+.settings-content .input-details summary:hover, .settings-content .advanced-section summary:hover { color: var(--accent); }
+.settings-page .status-list { display: grid; margin: 12px 0; gap: 0; }
+.settings-page .status-list > div { display: grid; grid-template-columns: minmax(144px, .85fr) minmax(0, 1.65fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.settings-page .status-list dt, .settings-page .status-list dd { font-size: 13px; margin: 0; }
+.settings-content .backup-warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 7%, var(--surface)); padding: 10px 14px; border-radius: var(--radius-control); margin-bottom: 16px; }
+.settings-notices p { font-size: 14px; color: var(--muted); line-height: 1.9; }
+.subsystem-grid { margin-top: 16px; }
+.subsystem-card { display: grid; align-items: center; grid-template-columns: minmax(116px, .85fr) minmax(0, 2fr) auto; column-gap: 16px; padding: 16px 0; border-top: 1px solid var(--border); }
+.subsystem-card h3 { margin: 0; }
+.subsystem-card .hint { grid-area: 1/2; margin: 0; }
+.subsystem-state { font-size: 13px; grid-area: 2/1; margin: 4px 0 0; }
+.subsystem-state::before { content: ''; display: inline-block; height: 7px; width: 7px; background: currentColor; border-radius: 50%; margin-right: 7px; }
+.state-observed { color: var(--success); }
+.state-attention { color: var(--warning); }
+.state-unknown { color: var(--muted); }
+.observation-time { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 4px 0 0; }
+.subsystem-card button { grid-area: 1/3/3/4; color: var(--accent); border-color: transparent; padding-inline: 6px; }
+.subsystem-card button .icon { margin-left: 4px; width: 14px; }
+.availability-list { list-style: none; margin: 0; padding: 0; }
+.availability-list li, .shortcut-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+.availability-list li > div:first-child { flex: 1 1 260px; }
+.availability-list p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.availability-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shortcut-row { justify-content: space-between; }
+.model-overview { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 20px 0 12px; padding: 20px; background: var(--surface-raised); border-radius: 12px; }
+.model-overview > div { display: grid; gap: 4px; min-width: 0; }
+.model-overview strong { font-size: 20px; font-weight: 600; }
+.model-state { border: 1px solid var(--control-border); border-radius: 20px; padding: 5px 10px; font-size: 12px; }
+.needs-attention { color: var(--warning); border-color: var(--warning); }
+.error small { display: block; font-size: 11px; margin-top: 6px; }
+.model-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.model-picker { display: grid; flex: 1 1 220px; min-width: 0; gap: 6px; margin: 0; font-size: 13px; }
+.model-picker select { width: 100%; }
+.model-facts { display: flex; flex-wrap: wrap; gap: 14px 28px; }
+.model-facts dt { color: var(--muted); font-size: 12px; }
+.model-facts dd { margin: 4px 0 0; font-weight: 600; }
+@media (max-width: 1100px) {
+  .settings-page { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .settings-nav { position: static; grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .settings-nav button { font-size: 13px; padding: 7px 9px; gap: 6px; }
+}
+@media (max-width: 680px) {
+  .settings-nav { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+  .subsystem-card { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .subsystem-card :is(.hint, .observation-time) { width: 100%; }
+  .model-overview { flex-direction: column; align-items: start; }
+  .settings-page .status-list > div { grid-template-columns: minmax(0,1fr); gap: 4px; }
+}

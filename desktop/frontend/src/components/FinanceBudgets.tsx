@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceBudgetAvailability } from '../bridge/finance'
@@ -42,14 +43,14 @@ export function FinanceBudgets({ bridge, enabled, openSettings }: { bridge: Work
 
   return <section className="finance-page" aria-label="Finance 只读预算" aria-busy={working}>
     <section className="card">
-      <div className="card-heading"><h2>Budgets · 预算</h2><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh() }}>刷新预算</button></div>
+      <FinanceHeading title="预算" openSettings={openSettings} refreshLabel="刷新预算" disabled={!enabled || working} refresh={() => { void refresh() }} />
       <p role="status">{working ? '正在验证身份并读取预算状态…' : !enabled ? states.DISABLED : snapshot ? states[snapshot.state] : '等待预算状态读取。'}</p>
       {snapshot?.state === 'UNSUPPORTED' && <>
         <p>当前 Finance 来源尚未提供预算模型及统计规则，暂时无法展示预算列表与详情。</p>
         <p className="hint">这不表示当前用户没有预算。预算金额、币种、周期、适用分类、已使用金额、剩余金额及使用比例均未提供，暂不能判断是否超支。</p>
       </>}
       {snapshot?.state === 'UNAVAILABLE' && <button disabled={working} onClick={() => { void refresh() }}>重试</button>}
-      <div className="finance-toolbar"><span className="shell-badge">只读预算</span><button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button></div>
+      <div className="finance-toolbar"><span className="shell-badge">只读预算</span></div>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button></div>}
   </section>

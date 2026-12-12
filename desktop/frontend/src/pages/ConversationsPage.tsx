@@ -10,6 +10,7 @@ import { AnswerContent } from '../components/AnswerContent'
 import { WorkspaceSearchDialog } from '../components/WorkspaceSearchDialog'
 import type { ConversationSearchHit } from '../bridge/conversations'
 import { ConversationExcerptMemory } from '../components/ConversationExcerptMemory'
+import { Icon } from '../components/Icon'
 
 const failureText: Record<FailureCode, string> = {
   EXECUTION_INTERRUPTED: 'Runtime 重启中断了执行。', PROVIDER_UNAVAILABLE: '本机 Ollama 不可用。', MODEL_UNAVAILABLE: '本机模型不可用。',
@@ -228,6 +229,14 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
     setRetainMemories(false); setMemories([]); setStale(false)
     if (selectedRef.current) void bridge.clearConversationMemories(selectedRef.current).catch(() => {})
   }, [bridge, enabled, visible, retainMemories])
+  // When opening a thread or sending, show the newest question together with
+  // its answer. A search hit or explicit jump always owns the scroll position.
+  useEffect(() => {
+    const view = historyView.current
+    if (!view || !detail || historyFocus.current) return
+    const last = view.lastElementChild
+    view.scrollTop = last instanceof HTMLElement && (detail.page + 1) * 10 >= detail.totalTurns ? last.offsetTop : 0
+  }, [detail?.conversation.id, detail?.page, detail?.turns.at(-1)?.turnId])
   useEffect(() => {
     const target = historyFocus.current
     if (!visible || !target || target.generation !== generation.current || target.conversationId !== detail?.conversation.id) return
@@ -266,13 +275,13 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
   const send = () => {
     if (!sendAllowed || invalid || composing.current) return
     void run(async (id, token) => {
-      setAdmission(null); setNotice('Submitting…')
+      setAdmission(null); setNotice('正在发送…')
       try {
         const accepted = await bridge.sendConversation(id, draft, memories.map(({ memoryId, revision, position }) => ({ memoryId, revision, position })), retainMemories)
         if (token !== generation.current) return
         setAdmission(accepted)
         setDraft(''); if (!retainMemories) setMemories([])
-        setStale(false); setNotice('已接受；正在读取持久历史。')
+        setStale(false); setNotice('请求已受理。')
       } catch (problem) {
         if (token !== generation.current) return
         setRetainMemories(false)
@@ -331,7 +340,7 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
   }
   return <div className="conversations-layout">
     <section className="card conversation-list" aria-labelledby="conversation-list-title">
-      <div className="card-heading"><h2 id="conversation-list-title">会话列表</h2><button ref={newButton} className="primary" disabled={!enabled || busy} onClick={() => requestTransition(() => { void create() })}>新建对话</button></div>
+      <div className="card-heading"><h2 id="conversation-list-title">会话列表</h2><button ref={newButton} className="primary" disabled={!enabled || busy} onClick={() => requestTransition(() => { void create() })}><Icon name="plus" />新建对话</button></div>
       <ConversationSearch bridge={bridge} enabled={enabled && !busy && !historyLoading} visible={visible} onOpen={openSearchResult} />
       <div className="conversation-tabs" role="tablist" aria-label="会话状态">{(['ACTIVE', 'ARCHIVED'] as const).map(filter => <button key={filter} role="tab" aria-selected={status === filter}
         id={`conversation-tab-${filter}`} aria-controls="conversation-list-panel" disabled={busy} onClick={() => {
@@ -340,26 +349,37 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
           event.preventDefault(); changeStatus(filter === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE')
         } }} tabIndex={status === filter ? 0 : -1}>{filter === 'ACTIVE' ? '使用中' : '已归档'}</button>)}</div>
       <div id="conversation-list-panel" role="tabpanel" aria-labelledby={`conversation-tab-${status}`} aria-busy={listLoading}>
-        {listLoading && <p>正在加载列表…</p>}
-        <ul>{list?.items.map(item => <li key={item.id}><button className="conversation-select" aria-pressed={item.id === selected} disabled={busy}
-          onClick={() => { if (item.id !== selectedRef.current) requestTransition(() => { void chooseConversation(item.id) }) }}><bdi>{item.title}</bdi>{' '}<span>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</span></button></li>)}</ul>
-        {list?.total === 0 && <p>还没有对话。点击「新建对话」，开始连续交流。</p>}
+        {listLoading && <p role="status" className="hint">正在加载列表…</p>}
+        <ul key={`${status}-${list?.page}`}>{list?.items.map(item => <li key={item.id}><button className="conversation-select" aria-pressed={item.id === selected} title={item.title} disabled={busy}
+          onClick={() => { if (item.id !== selectedRef.current) requestTransition(() => { void chooseConversation(item.id) }) }}>
+          <Icon name="conversations" /><bdi>{item.title}</bdi>
+          <time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</time></button></li>)}</ul>
+        {!listLoading && list?.total === 0 && <p className="library-blank">{status === 'ACTIVE' ? '新建的对话会保存在这里' : '还没有归档的对话'}</p>}
       </div>
-      <div className="pagination"><button disabled={!enabled || busy || listLoading || pages[status] === 0} onClick={() => setPages(previous => ({ ...previous, [status]: previous[status] - 1 }))}>上一页</button>
+      {list && list.total > 10 && <div className="pagination"><button disabled={!enabled || busy || listLoading || pages[status] === 0} onClick={() => setPages(previous => ({ ...previous, [status]: previous[status] - 1 }))}>上一页</button>
         <span>{pages[status] + 1} / {Math.max(1, Math.ceil((list?.total ?? 0) / 10))}</span>
-        <button disabled={!enabled || busy || listLoading || !list || (pages[status] + 1) * 10 >= list.total} onClick={() => setPages(previous => ({ ...previous, [status]: previous[status] + 1 }))}>下一页</button></div>
+        <button disabled={!enabled || busy || listLoading || (pages[status] + 1) * 10 >= list.total} onClick={() => setPages(previous => ({ ...previous, [status]: previous[status] + 1 }))}>下一页</button></div>}
     </section>
     {transition && <ConfirmationDialog title="打开其他会话？" confirmText="清空草稿并打开" cancel={() => setTransition(null)} confirm={() => {
       const choice = transition; setTransition(null)
       if (enabled && visible && choice.generation === generation.current && !actionLock.current) choice.action()
     }}><p>继续将清空未发送的消息和未保存的会话标题。取消可保留草稿并继续编辑；读取目标失败时也会保留。</p></ConfirmationDialog>}
     <section className="card conversation-detail" aria-labelledby="conversation-detail-title" aria-busy={historyLoading}>
-      <div className="card-heading"><h2 id="conversation-detail-title"><bdi>{detail?.conversation.title ?? '选择或新建会话'}</bdi></h2>
-        <button disabled={!enabled || busy} onClick={() => { setError(''); void loadList(); if (selected) void loadDetail(selected) }}>刷新</button></div>
-      {!detail && <p className="empty-state">从左侧选择对话，或新建一个对话。记忆由你明确选择，可选择在当前会话连续使用。</p>}
+      <div className="card-heading"><h2 id="conversation-detail-title"><bdi>{detail?.conversation.title ?? '会话详情'}</bdi></h2>
+        {detail && <span className="library-status">{detail.conversation.status === 'ACTIVE' ? '使用中' : '已归档'} · {detail.totalTurns} 轮</span>}
+        <button className="library-refresh" disabled={!enabled || busy} onClick={() => { setError(''); void loadList(); if (selected) void loadDetail(selected) }}><Icon name="refresh" />刷新</button></div>
+      {!detail && <div className="thread-welcome">
+        <div className="thread-illustration" aria-hidden="true"><Icon name="conversations" /><Icon name="sparkles" /></div>
+        {listLoading || historyLoading ? <p role="status">正在打开会话…</p> : <>
+          <h3>{list?.total ? '选择一段对话，接着聊' : '开启一段连续对话'}</h3>
+          <p>对话会保存在工作区，方便下次继续。<br />需要个人记忆时，由你选择要引用的内容。</p>
+          <button disabled={!enabled || busy} onClick={() => requestTransition(() => { void create() })}><Icon name="plus" />开始新对话</button>
+        </>}
+      </div>}
       {detail && <>
-        <div className="conversation-actions"><span>{detail.conversation.status === 'ACTIVE' ? '使用中' : '已归档'}</span>
-          <button disabled={busy || title !== null} onClick={() => setTitle(detail.conversation.title)}>重命名</button>
+        <details className="thread-management" key={detail.conversation.id}><summary>会话管理与导出</summary>
+        <div className="conversation-actions">
+          <button disabled={busy || title !== null} onClick={() => setTitle(detail.conversation.title)}><Icon name="edit" />重命名</button>
           <button disabled={!enabled || busy || historyLoading || !!pending} onClick={() => { void run(async (id, token) => {
             const result = await bridge.exportConversation(id)
             if (token === generation.current) setNotice(result.outcome === 'SAVED' ? '已导出完整会话笔记。' : '已取消导出。')
@@ -372,16 +392,18 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
           }) }}>{detail.conversation.status === 'ACTIVE' ? '归档' : '恢复'}</button>
           <button ref={deleteButton} className="destructive" disabled={busy || !!pending} onClick={() => setDeleting(true)}>删除</button>
         </div>
-        <p className="hint">导出所有已保存轮次为明文 Markdown（上限 4 MiB），不含未发送草稿。历史回复可能包含个人信息；这不是可恢复备份。</p>
+        <p className="hint">导出所有已保存轮次为明文 Markdown（上限 4 MiB），不含未发送草稿。历史回复可能包含个人信息，导出的文件不能用于恢复。</p>
+        </details>
         {title !== null && <form className="conversation-rename" onSubmit={event => { event.preventDefault(); if (!isTitle(title)) return; void run(async (id, token) => {
           await bridge.renameConversation(id, title); if (token !== generation.current) return
           setTitle(null); await loadDetail(id, detail.page); await loadList()
         }) }}><label htmlFor="conversation-title">会话标题（最多 160 个 Unicode 字符）</label><input ref={renameInput} id="conversation-title" autoComplete="off" value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
           <button type="submit" disabled={busy || !isTitle(title)}>保存标题</button><button type="button" disabled={busy} onClick={() => { setTitle(null); editor.current?.focus() }}>取消重命名</button></form>}
-        <div className="pagination"><button disabled={busy || historyLoading || detail.page === 0} onClick={() => { void loadDetail(detail.conversation.id, detail.page - 1) }}>更早</button>
+        {detail.totalTurns > 0 && <div className="thread-navigation">
+        {detail.totalTurns > 10 && <div className="pagination"><button disabled={busy || historyLoading || detail.page === 0} onClick={() => { void loadDetail(detail.conversation.id, detail.page - 1) }}>更早</button>
           <span>第 {detail.page + 1} 页 / {Math.max(1, Math.ceil(detail.totalTurns / 10))} · {detail.totalTurns} 轮</span>
-          <button disabled={busy || historyLoading || (detail.page + 1) * 10 >= detail.totalTurns} onClick={() => { void loadDetail(detail.conversation.id, detail.page + 1) }}>更新</button></div>
-        {detail.totalTurns > 0 && <form className="conversation-jump" onSubmit={event => {
+          <button disabled={busy || historyLoading || (detail.page + 1) * 10 >= detail.totalTurns} onClick={() => { void loadDetail(detail.conversation.id, detail.page + 1) }}>更新</button></div>}
+        <form className="conversation-jump" onSubmit={event => {
           event.preventDefault()
           if (enabled && visible && !busy && !historyLoading && validTurn) {
             setError(''); setNotice('')
@@ -397,39 +419,50 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
           <button type="button" disabled={!enabled || busy || historyLoading} onClick={() => {
             setError(''); setNotice(''); void loadDetail(detail.conversation.id, undefined, false, 'latest')
           }}>回到最新</button>
-        </form>}
-        <p className="hint">模型按预算选用近期已完成轮次，持久历史不等于本次模型上下文。历史回复也可能包含先前记忆中的信息。</p>
+        </form></div>}
+        <p className="hint thread-scope">模型按容量选取最近的已完成轮次，历史回复可能包含先前引用的记忆。</p>
         <div ref={historyView} className="conversation-history" tabIndex={0} aria-label="持久会话历史">{detail.turns.map(turn => <article key={turn.turnId} className="conversation-turn"
           tabIndex={-1} data-turn-sequence={turn.sequence} aria-labelledby={`conversation-turn-${turn.turnId}`}>
-          <h3 id={`conversation-turn-${turn.turnId}`}>第 {turn.sequence} 轮 · {({ PENDING: '生成中', SUCCEEDED: '已完成', FAILED: '失败', CANCELLED: '已取消', TIMED_OUT: '超时' })[turn.status]}</h3><h4>你</h4><pre dir="auto">{turn.userMessage.content}</pre>
-          {onMemoryDraft && turn.status !== 'PENDING' && <button disabled={!enabled || busy || historyLoading} onClick={() => saveMemoryDraft(turn.userMessage.messageId)}>保存为记忆草稿</button>}
-          {onMemoryDraft && turn.status !== 'PENDING' && <ConversationExcerptMemory bridge={bridge} conversation={detail.conversation} turn={turn} message={turn.userMessage}
-            enabled={enabled && visible && !busy && !historyLoading} onDraft={onMemoryDraft} />}
-          {turn.assistantMessage && <><h4>助手</h4><AnswerContent key={turn.assistantMessage.messageId} text={turn.assistantMessage.content} />
-            {onMemoryDraft && <><button disabled={!enabled || busy || historyLoading} onClick={() => saveMemoryDraft(turn.assistantMessage!.messageId)}>保存为记忆草稿</button>
-              <ConversationExcerptMemory bridge={bridge} conversation={detail.conversation} turn={turn} message={turn.assistantMessage}
-                enabled={enabled && visible && !busy && !historyLoading} onDraft={onMemoryDraft} /></>}</>}
-          {turn.failureCode && <p>{turn.failureCode} · {failureText[turn.failureCode]}</p>}
+          <div className="thread-stamp"><h3 id={`conversation-turn-${turn.turnId}`} data-state={turn.status}>第 {turn.sequence} 轮 · {({ PENDING: '生成中', SUCCEEDED: '已完成', FAILED: '失败', CANCELLED: '已取消', TIMED_OUT: '超时' })[turn.status]}</h3>
+            <time dateTime={turn.createdAt}>{new Date(turn.createdAt).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+          {[turn.userMessage, turn.assistantMessage].map(message => message && <div key={message.messageId} className={message.role === 'USER' ? 'thread-question' : 'thread-answer'}>
+            {message.role === 'USER' ? <><h4 className="sr-only">你</h4><pre dir="auto">{message.content}</pre></>
+              : <><h4><Icon name="sparkles" />助手</h4><AnswerContent text={message.content} /></>}
+            {onMemoryDraft && turn.status !== 'PENDING' && <div className="thread-collect">
+              <button disabled={!enabled || busy || historyLoading} onClick={() => saveMemoryDraft(message.messageId)}><Icon name="memory" />保存为记忆草稿</button>
+              <ConversationExcerptMemory bridge={bridge} conversation={detail.conversation} turn={turn} message={message}
+                enabled={enabled && visible && !busy && !historyLoading} onDraft={onMemoryDraft} />
+            </div>}
+          </div>)}
+          {turn.failureCode && <p className="error">{failureText[turn.failureCode]} · {turn.failureCode}</p>}
           {turn.status === 'PENDING' && <p>正在本机执行…</p>}
+          <div className="thread-context">
           {admission?.conversationId === detail.conversation.id && admission.turnId === turn.turnId ? <div>
-            <p>本次接纳上下文：历史 {admission.admittedSequences.length} 轮 · 显式 Memory {admission.memoryCount} 条。</p>
+            <p>本次接纳上下文 · 历史 {admission.admittedSequences.length} 轮 · 所选记忆 {admission.memoryCount} 条</p>
             {admission.admittedSequences.length > 0 ? <details><summary>查看纳入的历史轮次</summary><p>第 {admission.admittedSequences.join('、')} 轮（每轮包含用户消息与助手回复）。</p></details> : <p className="hint">未纳入历史轮次。</p>}
             <p className="hint">这是请求接纳时的范围，不代表执行成功；仅临时保留最近一次接纳信息，离开或重载后不保留。</p>
           </div> : <p className="hint">当时接纳的上下文范围未记录。</p>}
           {turn.memoryReferences.length > 0 && <>
-            <p>持久记录的显式 Memory 选择：{turn.memoryReferences.length} 条（不代表接纳成功）。</p>
+            <p>历史记录中选择了 {turn.memoryReferences.length} 条记忆，实际接纳情况以回执为准。</p>
             <button type="button" disabled={!enabled || busy || historyLoading} aria-expanded={previewTurn === turn.turnId}
               aria-controls={previewTurn === turn.turnId ? `conversation-memory-${turn.turnId}` : undefined}
               onClick={() => setPreviewTurn(current => current === turn.turnId ? null : turn.turnId)}>{previewTurn === turn.turnId ? '收起记忆引用' : '查看记忆引用'}</button>
             {previewTurn === turn.turnId && enabled && visible && !historyLoading && <ConversationMemoryPreview
               key={turn.turnId} bridge={bridge} turnId={turn.turnId} references={turn.memoryReferences} />}
           </>}
-        </article>)}{detail.totalTurns === 0 && <p>发送第一条消息开始会话。</p>}</div>
+          </div>
+        </article>)}{detail.totalTurns === 0 && <div className="thread-welcome">
+          <Icon name="conversations" /><h3>{detail.conversation.status === 'ACTIVE' ? '从第一条消息开始' : '这段会话还没有消息'}</h3>
+          <p>{detail.conversation.status === 'ACTIVE' ? '可以直接提问，也可以先准备参考或选择记忆。' : '在会话管理中恢复后即可继续提问。'}</p>
+        </div>}</div>
         <div className="conversation-composer">
-        <label htmlFor="conversation-input">会话消息</label><textarea id="conversation-input" ref={editor} value={draft} readOnly={busy || detail.conversation.status !== 'ACTIVE'} autoComplete="off" spellCheck={false}
+        <label className="sr-only" htmlFor="conversation-input">会话消息</label><textarea id="conversation-input" ref={editor} value={draft} readOnly={busy || detail.conversation.status !== 'ACTIVE'} autoComplete="off" spellCheck={false}
+          placeholder={detail.conversation.status === 'ACTIVE' ? '输入消息，继续这段对话…' : '会话已归档，恢复后可以继续对话'}
           aria-describedby="conversation-input-help" onChange={event => setDraft(event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
           onKeyDown={event => { if (event.key === 'Enter' && event.ctrlKey && !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); send() } }} />
+        <div className="thread-composer-meta">
         <p id="conversation-input-help" className="hint">Enter 换行 · Ctrl+Enter 发送 · {draft.length} / 3000 字符</p>
+        <details className="input-details"><summary>输入限制</summary><p className="hint">{draft.length} / 3000 UTF-16 · {bytes} / 5632 UTF-8 字节。拼音选词期间不会发送。</p></details>
         <details className="input-details"><summary>保存或恢复草稿文件</summary>
           <p className="hint">窗口内草稿不会自动保存到磁盘。需要中断工作时，可手动保存当前消息的明文副本；重开后先选择原会话，再打开文件、预览并确认恢复。</p>
           <p className="hint">文件只保留点击保存时的消息文字（含已插入的参考），不含未保存标题、未插入参考、历史或另选的记忆。后续编辑和发送不会更新或删除文件，请自行妥善保管或删除。仅支持最多 3000 字符的有效文字，不截断。</p>
@@ -452,19 +485,20 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
               setDraftReview({ file: result.draft, original, generation: token })
             }) }}>打开草稿文件…</button></div>
         </details>
+        </div>
         {draft.trim() && invalid && <p role="alert" className="error">内容过长，请缩短后再发送。原文不会被截断。</p>}
         <div className="conversation-composer-toolbar">
         <button disabled={!sendAllowed || !visible} onClick={() => {
           if (selectedRef.current && preparationCurrent.current.allowed && !actionLock.current)
             setPreparation({ conversationId: selectedRef.current, title: detail.conversation.title, draft, generation: generation.current })
-        }}>准备会话参考…</button>
+        }}><Icon name="book" />准备会话参考…</button>
         <div className="memory-choice"><button disabled={!enabled || historyLoading || pollingError || busy || !!pending || detail.conversation.status !== 'ACTIVE'} onClick={() => { void run(async (id, token) => {
           const choice = await bridge.selectConversationMemories(id)
           if (token === generation.current && choice.changed) { setMemories(choice.selectedMemoryRefs); setRetainMemories(false); setStale(false) }
-        }) }}>{memories.length ? '更换记忆…' : '选择记忆…'}</button>
-          <button disabled={busy || !memories.length && !stale} onClick={() => { void run(async (id, token) => {
+        }) }}><Icon name="memory" />{memories.length ? '更换记忆…' : '选择记忆…'}</button>
+          {(memories.length > 0 || stale) && <button disabled={busy} onClick={() => { void run(async (id, token) => {
             await bridge.clearConversationMemories(id); if (token === generation.current) { setMemories([]); setRetainMemories(false); setStale(false) }
-          }) }}>清除记忆</button><span>{memories.length ? `${retainMemories ? '连续使用' : '本次使用'} ${memories.length} 条` : '仅使用你本次选择的记忆'}</span>
+          }) }}>清除记忆</button>}<span>{memories.length ? `${retainMemories ? '连续使用' : '本次使用'} ${memories.length} 条` : '仅使用所选记忆'}</span>
           {memories.length > 0 && <>
             <ol>{memories.map(memory => <li key={memory.memoryId}><bdi>{memory.title}</bdi> · 版本 {memory.revision}</li>)}</ol>
             <label className="conversation-memory-retention"><input type="checkbox" checked={retainMemories} disabled={!sendAllowed}
@@ -474,13 +508,12 @@ export function ConversationsPage({ bridge, enabled, visible, onMemoryDraft }: {
               : '当前选择仅用于下一次发送；勾选后才会连续使用。'} 清除记忆会停止后续引用，已发送内容和历史不会被撤回。</p>
           </>}
           {stale && <p role="alert">记忆已变更，请重新选择或清除后再发送。</p>}</div>
-        <div className="conversation-send"><button className="primary" disabled={!sendAllowed || invalid} onClick={send}>发送</button>
-          <button disabled={!pending?.canCancel || busy} onClick={() => { void run(async (id, token) => {
+        <div className="conversation-send">{!pending ? <button className="primary" disabled={!sendAllowed || invalid} onClick={send}>发送<Icon name="send" /></button>
+          : <button disabled={!pending.canCancel || busy} onClick={() => { void run(async (id, token) => {
             try { await bridge.cancelConversationPending(id, pending!.turnId); if (token === generation.current) setNotice('已请求取消；等待持久终态。') }
             finally { if (token === generation.current) await loadDetail(id) }
-          }) }}>取消生成</button></div>
+          }) }}><Icon name="stop" />取消生成</button>}</div>
         </div>
-        <details className="input-details"><summary>输入限制</summary><p className="hint">{draft.length} / 3000 UTF-16 · {bytes} / 5632 UTF-8 字节。拼音选词期间不会发送。</p></details>
         </div>
         <p className="conversation-execution" role="status" aria-live="polite">{pending ? '正在生成…' : ''}</p>
       </>}

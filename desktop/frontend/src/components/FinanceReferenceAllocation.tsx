@@ -5,7 +5,7 @@ import { invalidFinanceIdentity } from '../pages/financeNavigation'
 import { Icon } from './Icon'
 
 export function FinanceReferenceAllocation({ value: a, openAssets }: { value: FinanceDashboard['allocation']; openAssets?: () => void }) {
-  return <section className="card dashboard-allocation"><div className="card-heading"><h3>人工参考资产分布 <small>Reference allocation</small></h3><Icon name="assets" /></div>
+  return <section className="card dashboard-allocation"><div className="card-heading"><h3>人工参考资产分布</h3><Icon name="assets" /></div>
         <div className="allocation-coverage"><span className="coverage-icon"><Icon name="assets" /></span><div><strong>{a.total} <span>/ {a.assetTotal} 项</span></strong><small>符合条件 / 全部资产 · 显示 {a.items.length} 项</small></div><span className="coverage-tag">{a.complete ? '合格资产完整列表' : '部分展示'}</span></div>
         <p className="allocation-denominator">完整分母 <strong>{a.referenceTotal} CNY</strong></p>
         {!a.complete && <p className="coverage-notice" role="status">部分视图：ID 升序前 20 项，占比使用全部符合条件资产的完整分母，不代表完整 100% 配置。</p>}
@@ -15,7 +15,7 @@ export function FinanceReferenceAllocation({ value: a, openAssets }: { value: Fi
           <small className="allocation-value">{item.value} CNY</small>
         </li>)}</ol> : <div className="dashboard-empty"><Icon name="assets" /><p>没有符合人工参考分布条件的资产，无法形成分布。</p></div>}
         <p className="hint">排除（按顺序互斥计数）：非 CNY {a.excludedCurrency}；未定价 {a.excludedUnpriced}；数量缺失或非正 {a.excludedQuantity}；参考价值非正 {a.excludedValue}。</p>
-        {openAssets && <button className="text-button" onClick={openAssets}>进入 Assets 查看详细数据<Icon name="arrow" /></button>}
+        {openAssets && <button className="text-button" onClick={openAssets}>查看资产详情<Icon name="arrow" /></button>}
       </section>
 }
 

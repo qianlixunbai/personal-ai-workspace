@@ -35,7 +35,7 @@ export function WorkspaceAnswerHistory({ bridge, selected, choose, prepare, disa
     finally { if (token === generation.current) { lock.current = false; setBusy(false) } }
   }
   return <section aria-label="工作区问答历史" aria-busy={busy}>
-    <h3>知识问答历史</h3><p className="hint">按时间浏览，或独立查找原问题、检索词和回答正文。阅读不会改变资料页的问题草稿或重新生成回答。</p>
+    <p className="hint">按时间浏览，或独立查找原问题、检索词和回答正文。阅读不会改变资料页的问题草稿或重新生成回答。</p>
     <button disabled={disabled || busy} onClick={() => { void load(0, null) }}>{list ? '刷新问答浏览' : '浏览已保存的问答'}</button>
     <KnowledgeAnswerHistorySearch id="workspace-answer-query" value={query} change={setQuery} disabled={disabled || busy} run={value => { void load(0, value) }} />
     {error && <p role="alert">{error}</p>}

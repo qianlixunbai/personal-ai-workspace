@@ -3,6 +3,7 @@ import { BridgeError, type WorkspaceClient } from '../bridge/client'
 import type { ConversationMemoryUsageHit, ConversationMemoryUsagePage } from '../bridge/conversationMemoryUsage'
 import type { Conversation, Turn } from '../bridge/conversations'
 import type { MemoryItem } from '../bridge/memory'
+import { Icon } from './Icon'
 
 const states = { SUCCEEDED: '已完成', FAILED: '失败', CANCELLED: '已取消', TIMED_OUT: '超时', PENDING: '处理中' }
 type Review = { conversation: Conversation; turn: Turn; revision: string }
@@ -42,17 +43,19 @@ export function MemoryUsageReview({ bridge, memory, enabled }: { bridge: Workspa
       throw new Error('这条轮次或记忆引用已不可用，请重新查询；没有改查其他会话。')
     setReview({ conversation: detail.conversation, turn, revision: hit.revision })
   }) }
-  return <section className="memory-revision-review" aria-label="记忆使用记录" aria-busy={busy}>
-    <h3>记忆使用记录</h3>
-    <p className="hint">查找这条已存记忆在使用中及已归档会话里的选择记录，不改变编辑草稿。只显示已结束轮次；选择记录不证明模型实际采纳，也不覆盖文字参考或独立问答。</p>
-    <p className="hint">按会话创建时间从新到旧排列，同一会话按轮次先后排列。新增、删除记录或进行中的轮次结束后，分页可能变化，请重新查询。</p>
-    <label><input type="checkbox" checked={onlyCurrent} disabled={!enabled || busy} onChange={event => { setOnlyCurrent(event.target.checked); clear() }} />仅查看已存版本 {memory.revision}</label>
-    <div className="operation-actions"><button disabled={!enabled || busy} onClick={() => query(0, onlyCurrent ? memory.revision : null)}>查询使用记录</button>
-      {(result || review || busy || error) && <button onClick={clear}>收起使用记录</button>}</div>
+  return <section className="memory-revision-review memory-usage" aria-label="记忆使用记录" aria-busy={busy}>
+    <h3><Icon name="history" />记忆使用记录</h3>
+    <p className="hint">查看使用中和已归档会话里已结束轮次的选择记录。选择不代表模型实际采纳，此处不含文字参考或独立问答。</p>
+    <div className="operation-actions">
+      <label><input type="checkbox" checked={onlyCurrent} disabled={!enabled || busy} onChange={event => { setOnlyCurrent(event.target.checked); clear() }} />仅查看已存版本 {memory.revision}</label>
+      <button disabled={!enabled || busy} onClick={() => query(0, onlyCurrent ? memory.revision : null)}>查询使用记录</button>
+      {(result || review || busy || error) && <button onClick={clear}>收起使用记录</button>}
+    </div>
     {result && <><p role="status">{result.revision === null ? '该记忆的所有记录版本' : `记忆版本 ${result.revision}`} · 第 {result.page + 1} 页</p>
+      <p className="hint">按会话创建时间从新到旧排列，同一会话按轮次先后排列。记录有变化时，请重新查询。</p>
       {!result.items.length && <p>本页没有已保存的选择记录。没有记录不表示记忆文字从未出现在历史消息中。</p>}
       <ul>{result.items.map(hit => <li key={hit.turnId}>
-        <bdi>{hit.conversation.title}</bdi> · {hit.conversation.status === 'ARCHIVED' ? '已归档' : '使用中'} · 第 {hit.sequence} 轮 · {states[hit.status]} · 记忆版本 {hit.revision}
+        <div><bdi>{hit.conversation.title}</bdi><p className="hint">{hit.conversation.status === 'ARCHIVED' ? '已归档' : '使用中'} · 第 {hit.sequence} 轮 · {states[hit.status]} · 记忆版本 {hit.revision}</p></div>
         <button disabled={!enabled || busy} aria-label={`查看 ${hit.conversation.title} 第 ${hit.sequence} 轮`} onClick={() => inspect(hit)}>查看原轮次</button>
       </li>)}</ul>
       <div className="pagination"><button disabled={!enabled || busy || result.page === 0} onClick={() => query(result.page - 1, result.revision)}>上一页使用记录</button>
