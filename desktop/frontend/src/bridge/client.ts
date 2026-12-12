@@ -36,9 +36,12 @@ import { conversationResponseBytes, isAdmission, isConversation, isConversationD
 import type { Conversation, ConversationAdmission, ConversationDetail, ConversationList, ConversationStatus, ConversationSearchPage, ConversationSearchScope, ConversationDraftOpen } from './conversations'
 import type { MemoryRef } from './contracts'
 import type { AssistantSubmit, MemoryChoice, Method, NativeMethod, OperationView, ShellStatus, WebViewPort } from './contracts'
-import { StatusObservations } from './statusObservations'
+import { StatusObservations, type Observation } from './statusObservations'
 
 export class BridgeError extends Error { constructor(public code: string, message: string) { super(message) } }
+// WorkspaceBridge admits at most 4096 unique IDs per document. A fresh native session is the only reset.
+const sessionLimit = 4096
+const reopen = '请先保留草稿并核对未完成操作，再关闭并从托盘重新打开工作区。'
 const submission = (method: Method) => method === 'assistant.submit' || method === 'assistant.proposeMemory' || method === 'translate.submit' || method === 'conversations.send' || method === 'knowledge.answerSubmit'
 const memoryMutation = (method: Method) => ['memory.create', 'memory.update', 'memory.archive', 'memory.restore', 'memory.delete'].includes(method)
 const knowledgeMutation = (method: Method) => ['knowledge.import', 'knowledge.importSelected', 'knowledge.archive', 'knowledge.restore', 'knowledge.delete', 'knowledge.answerHistoryDelete'].includes(method)
@@ -46,10 +49,12 @@ const uncertain = (method: Method) => submission(method) || memoryMutation(metho
 const unknownOutcome = () => new BridgeError('OutcomeUnknown', 'Outcome unknown：可能已提交成功。请检查 Runtime；不会自动重发。')
 
 interface Pending { method: Method; searchQuery?: string; searchScope?: string; year?: number; transactionPage?: number; accountImpactPage?: number; historyQuery?: FinanceHistoryQuery; positionQuery?: FinancePositionQuery; assetQuery?: FinanceAssetQuery; transactionQuery?: FinanceTransactionQuery; kind?: string; id?: string; accountId?: string; size?: number; sort?: string; taskId?: string; documentId?: string; requestId?: string; sourceRevision?: string; expectedMetadataVersion?: string; offset?: number; operationId?: string; conversationId?: string; memoryCount?: number; memoryId?: string; expectedRevision?: string; type?: string | null; page?: number; status?: string; resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
-interface Pending { usageRevision?: string | null }
+interface Pending { usageRevision?: string | null; shell: Observation<ShellStatus> }
 export class WorkspaceClient {
   readonly statusObservations = new StatusObservations()
   private session: string | null = null
+  private sent = 0
+  private waitingForCredentialWindow = false
   private pending = new Map<string, Pending>()
   private listeners = new Set<() => void>()
   private visionListeners = new Set<(handle: string) => void>()
@@ -156,12 +161,22 @@ export class WorkspaceClient {
   }
   open(method: NativeMethod) {
     const session = this.session
-    const reset = () => {
-      if (session === this.session && (method === 'native.openCredentialFlow' || method === 'native.openDatabaseSettings'))
-        this.statusObservations.invalidate(['shell', 'startup', 'storage', 'model'], '原生设置可能已变化，请重新检查。')
-    }
-    reset()
-    return (this.request(method) as Promise<{ opened: true }>).finally(reset)
+    const database = method === 'native.openDatabaseSettings'
+    if (method === 'native.openCredentialFlow') this.waitingForCredentialWindow = true
+    if (database || method === 'native.openCredentialFlow') this.statusObservations.disconnect('原生设置可能已变化，请重新检查。')
+    return (this.request(method) as Promise<{ opened: true }>).finally(() => {
+      if (session === this.session && database) this.statusObservations.disconnect('数据库设置可能已变化，请重新检查。')
+    })
+  }
+  // CredentialFlow opens the non-modal Quick Assistant. Its receipt only means "opened".
+  onWorkspaceFocus = () => {
+    this.statusObservations.expire()
+    if (this.waitingForCredentialWindow) this.refreshCredential()
+  }
+  private refreshCredential() {
+    this.waitingForCredentialWindow = false
+    this.statusObservations.disconnect('原生凭据可能已变化，请重新检查。')
+    void this.refreshStatus().catch(() => { /* The failed observation keeps the connection unconfirmed. */ })
   }
   selectMemories() { return this.request('assistant.selectMemories') as Promise<MemoryChoice> }
   submitAssistant(payload: AssistantSubmit) { return this.request('assistant.submit', payload) as Promise<OperationView> }
@@ -239,8 +254,8 @@ export class WorkspaceClient {
     return this.request('knowledge.saveSearchWorkset', { query, sources }) as Promise<{ outcome: 'SAVED' | 'CANCELLED' }>
   }
   openKnowledgeSearchWorkset() { return this.request('knowledge.openSearchWorkset') as Promise<KnowledgeWorksetOpen> }
-  knowledgeSearchStatus() { return this.request('knowledge.searchStatus') as Promise<KnowledgeSearchStatus> }
-  rebuildKnowledgeSearch() { return this.request('knowledge.rebuildSearchIndex') as Promise<KnowledgeSearchStatus> }
+  knowledgeSearchStatus() { return this.statusObservations.track('index', () => this.request('knowledge.searchStatus') as Promise<KnowledgeSearchStatus>) }
+  rebuildKnowledgeSearch() { return this.statusObservations.track('index', () => this.request('knowledge.rebuildSearchIndex') as Promise<KnowledgeSearchStatus>) }
   getKnowledge(documentId: string) { return this.request('knowledge.get', { documentId }) as Promise<KnowledgeDetail> }
   importKnowledge(documentId: string | null = null, expectedMetadataVersion: string | null = null) { return this.request('knowledge.import', { documentId, expectedMetadataVersion }) as Promise<KnowledgeImport> }
   selectKnowledgeFiles() { return this.request('knowledge.selectFiles', {}) as Promise<KnowledgeFileSelection> }
@@ -255,6 +270,7 @@ export class WorkspaceClient {
   previewKnowledgeBefore(documentId: string, sourceRevision: string, offset: number) { return this.request('knowledge.previewBefore', { documentId, sourceRevision, offset }) as Promise<KnowledgePreview> }
   private request(method: Method, payload: unknown = {}): Promise<unknown> {
     if (!this.port || !this.session) return Promise.reject(new Error('工作区尚未连接。请从原生窗口重新打开。'))
+    if (this.sent >= sessionLimit) return Promise.reject(new BridgeError('SessionLimit', '当前会话请求已用完，未发送本次请求。' + reopen))
     if (!['finance.marketData', 'finance.marketRefresh', 'shell.bootstrap', 'shell.refreshStatus', 'storage.status', 'storage.startupStatus', 'finance.imports', 'finance.importReceipt', 'finance.overview', 'finance.annual', 'finance.dashboard', 'finance.budgets', 'finance.portfolio', 'finance.list', 'finance.get', 'finance.transactions', 'finance.transaction', 'finance.assets', 'finance.asset', 'finance.positions', 'finance.position', 'finance.history', 'finance.historyDetail', 'finance.historyTimeline', ...nativeMethods, ...businessMethods, ...conversationMethods, ...memoryMethods, ...knowledgeMethods, ...webFetchMethods, ...modelMethods, ...visionMethods].includes(method) || this.pending.size >= 8)
       return Promise.reject(new Error('操作暂时不可用，请稍后重试。'))
     const requestId = crypto.randomUUID()
@@ -263,10 +279,16 @@ export class WorkspaceClient {
       return Promise.reject(new BridgeError('InvalidRequest', '输入超出 bridge 传输预算，请缩短文本。'))
     if (submission(method) || method === 'vision.submit' || method === 'vision.validate')
       this.statusObservations.invalidate(['model'], '模型相关请求使旧观察失效；请显式检查当前模型状态，任务结束以原任务回执为准。')
+    if ((knowledgeMutation(method) && method !== 'knowledge.answerHistoryDelete') || method === 'web.saveKnowledge')
+      this.statusObservations.invalidate(['index'], '资料可能已变化，请重新检查索引。')
+    const { shell } = this.statusObservations.getSnapshot()
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(requestId); reject(uncertain(method) ? unknownOutcome()
+      const timer = setTimeout(() => { this.pending.delete(requestId)
+        if (!method.startsWith('native.') && shell === this.statusObservations.getSnapshot().shell)
+          this.statusObservations.disconnect('通信超时，请重新检查连接。')
+        reject(uncertain(method) ? unknownOutcome()
         : new BridgeError('ClientTimeout', '操作等待超时，请检查原生窗口。')) }, method.startsWith('finance.') ? 40_000 : method.startsWith('storage.') ? 30_000 : method === 'vision.validate' ? 230_000 : method === 'vision.submit' ? 50_000 : method === 'vision.pick' ? 300_000 : method.startsWith('models.') ? 400_000 : method === 'web.fetchSubmit' ? 80_000 : method.startsWith('native.') || method.endsWith('.selectMemories') || method === 'knowledge.import' || method === 'knowledge.selectFiles' || method === 'knowledge.importSelected' || method === 'knowledge.answerExport' || method === 'knowledge.researchExport' || method === 'knowledge.saveSearchWorkset' || method === 'knowledge.openSearchWorkset' || method === 'conversations.export' || method === 'conversations.saveDraft' || method === 'conversations.openDraft' ? 300_000 : 15_000)
-      this.pending.set(requestId, { method, ...(isObject(payload) ? {
+      this.pending.set(requestId, { method, shell, ...(isObject(payload) ? {
         ...(method === 'conversations.search' ? { searchQuery: payload.query as string, searchScope: payload.scope as string } : {}),
         ...(method === 'conversations.memoryUsage' ? { usageRevision: payload.revision as string | null } : {}),
         ...(method === 'knowledge.answerHistorySearch' ? { searchQuery: payload.query as string } : {}),
@@ -296,14 +318,27 @@ export class WorkspaceClient {
         ...(typeof payload.page === 'number' ? { page: payload.page } : {}),
         ...(typeof payload.status === 'string' ? { status: payload.status } : {}),
       } : {}), resolve, reject, timer })
-      try { this.port!.postMessage(request) }
-      catch { clearTimeout(timer); this.pending.delete(requestId); reject(uncertain(method) ? unknownOutcome() : new BridgeError('RuntimeUnavailable', '工作区通信不可用。')) }
+      try {
+        this.port!.postMessage(request)
+        this.sent++
+        if (this.sent === sessionLimit - 128) this.statusObservations.warnSession('当前会话请求即将用完。' + reopen)
+        if (this.sent === sessionLimit) {
+          this.statusObservations.warnSession('当前会话请求已用完。' + reopen)
+          this.statusObservations.disconnect('当前会话无法继续检查。')
+        }
+      }
+      catch { clearTimeout(timer); this.pending.delete(requestId); this.statusObservations.disconnect('工作区通信不可用。'); reject(uncertain(method) ? unknownOutcome() : new BridgeError('RuntimeUnavailable', '工作区通信不可用。')) }
     })
   }
   private receive = ({ data }: { data: unknown }) => {
     if (!isObject(data)) return
     const bytes = new TextEncoder().encode(JSON.stringify(data)).length
     if (bytes > conversationResponseBytes) return
+    if (data.type === 'credential.changed') {
+      if (exactFields(data, ['type', 'version', 'sessionId']) && data.version === 1 && this.session !== null && data.sessionId === this.session)
+        this.refreshCredential()
+      return
+    }
     if (data.type === 'storage.lifecycle') {
       if (bytes <= 64 * 1024 && exactFields(data, ['type', 'version', 'sessionId', 'result']) && data.version === 1 && this.session !== null
         && data.sessionId === this.session && isStorageStartupStatus(data.result)) {
@@ -322,6 +357,8 @@ export class WorkspaceClient {
       if (data.sessionId === this.session) return
       this.rejectPending('工作区已重新加载，请显式重试。')
       this.session = data.sessionId
+      this.sent = 0
+      this.waitingForCredentialWindow = false
       this.statusObservations.reset()
       this.listeners.forEach(listener => listener())
       return
@@ -414,6 +451,10 @@ export class WorkspaceClient {
       }
     } else if (data.ok === false && exactFields(data, ['version', 'sessionId', 'requestId', 'ok', 'error'])
       && isSafeError(data.error)) {
+      if (pending.shell === this.statusObservations.getSnapshot().shell
+        && ['RuntimeUnavailable', 'Unauthorized', 'CredentialMissing', 'CredentialInvalid', 'CredentialStorage', 'ClientTimeout'].includes(data.error.code))
+        this.statusObservations.disconnect('Runtime 或原生认证需要重新检查。')
+      if (data.error.code.startsWith('KnowledgeIndex')) this.statusObservations.invalidate(['index'], '索引状态需要重新检查。')
       pending.reject((pending.method === 'knowledge.answerSubmit' || pending.method === 'knowledge.saveSearchWorkset' || memoryMutation(pending.method) || knowledgeMutation(pending.method)) && ['RuntimeUnavailable', 'ClientTimeout', 'InvalidResponse'].includes(data.error.code) ? unknownOutcome() : new BridgeError(data.error.code, data.error.message)); return
     }
     pending.reject(uncertain(pending.method) ? unknownOutcome() : new BridgeError('InvalidResponse', '工作区返回了无效响应，请重新打开。'))

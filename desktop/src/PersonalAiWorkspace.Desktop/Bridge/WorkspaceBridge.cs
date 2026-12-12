@@ -47,6 +47,7 @@ internal interface IWorkspaceNativeActions
     Task<FinancePositionDetail> FinancePositionAsync(string id, CancellationToken cancellation) => throw new DesktopException(DesktopError.RuntimeUnavailable);
     Task<FinanceMarketStatus> FinanceMarketDataAsync(string? positionId, CancellationToken cancellation) => throw new DesktopException(DesktopError.RuntimeUnavailable);
     Task<StorageStartupStatus> StorageStartupStatusAsync(CancellationToken cancellation) => throw new DesktopException(DesktopError.RuntimeUnavailable);
+    event Action? CredentialChanged { add { } remove { } }
     event Action<StorageStartupStatus>? StorageStartupChanged { add { } remove { } }
     Task OpenAsync(NativeWorkspaceEntry entry, CancellationToken cancellation);
 }
@@ -113,6 +114,13 @@ internal sealed class WorkspaceBridge : IDisposable
             catch (InvalidOperationException) { /* Desktop dispatcher is closing; never retain raw output. */ }
         };
         native.StorageStartupChanged += storageChanged;
+        native.CredentialChanged += CredentialChanged;
+    }
+
+    private void CredentialChanged()
+    {
+        // Import/forget run on the owning dispatcher. Never send the credential itself.
+        if (ready) Send(new { type = "credential.changed", version = Version, sessionId = SessionId });
     }
 
     internal void BeginDocument(string address)
@@ -649,5 +657,5 @@ internal sealed class WorkspaceBridge : IDisposable
         foreach (var field in value.EnumerateObject()) if (!remaining.Remove(field.Name)) return false;
         return remaining.Count == 0;
     }
-    public void Dispose() { Invalidate();if(native.Vision is {} vision)vision.Cleared-=visionCleared;native.StorageStartupChanged-=storageChanged; sessionLifetime.Dispose(); }
+    public void Dispose() { Invalidate();if(native.Vision is {} vision)vision.Cleared-=visionCleared;native.StorageStartupChanged-=storageChanged;native.CredentialChanged-=CredentialChanged; sessionLifetime.Dispose(); }
 }

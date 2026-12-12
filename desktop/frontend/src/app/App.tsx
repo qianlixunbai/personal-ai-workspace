@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { NativeMethod, ShellStatus } from '../bridge/contracts'
 import { pages, pageFromHash } from './navigation'
@@ -20,13 +20,15 @@ import { WorkspaceSearchDialog } from '../components/WorkspaceSearchDialog'
 export function App({ bridge }: { bridge: WorkspaceClient }) {
   const [page, setPage] = useState(() => pageFromHash(location.hash))
   const [theme, setTheme] = useState(readTheme)
-  const [status, setStatus] = useState<ShellStatus | null>(null)
+  const { shell, sessionWarning } = useSyncExternalStore(bridge.statusObservations.subscribe, bridge.statusObservations.getSnapshot)
+  // Keep the native entries usable when an observation expires. Never cache a positive connection.
+  const [sessionInfo, setSessionInfo] = useState<ShellStatus | null>(null)
+  const status = shell.value ?? sessionInfo
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('正在连接工作区…')
   const [searchOpen, setSearchOpen] = useState(false)
   const generation = useRef(0)
-  const statusRequest = useRef(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const pageRef = useRef(page); pageRef.current = page
   const leaveMemory = useRef<MemoryLeaveGuard>(leave => leave())
@@ -57,27 +59,30 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
     let disposed = false
     const bootstrap = () => {
       const current = ++generation.current
-      const request = ++statusRequest.current
-      setSearchOpen(false); setStatus(null); setBusy(true); setError(''); setNotice('正在检查本机状态…')
-      void bridge.bootstrap().then(result => { if (!disposed && current === generation.current && request === statusRequest.current) { setStatus(result); setNotice('') } })
+      setSearchOpen(false); setSessionInfo(null); setBusy(true); setError(''); setNotice('正在检查本机状态…')
+      void bridge.bootstrap().then(result => {
+        if (!disposed && current === generation.current) {
+          setSessionInfo({ ...result, runtime: 'Unavailable', credential: 'Unavailable' })
+          setNotice('')
+        }
+      })
         .catch(() => { if (!disposed && current === generation.current) { setError('工作区连接失败。请从原生窗口关闭后重新打开。'); setNotice('') } })
         .finally(() => { if (!disposed && current === generation.current) setBusy(false) })
     }
     const unsubscribe = bridge.onSession(bootstrap)
     const unsubscribeLifecycle = bridge.onStorageStartup(() => {
-      const current = generation.current, request = ++statusRequest.current
-      setStatus(previous => previous ? { ...previous, runtime: 'Unavailable', credential: 'Unavailable' } : previous)
-      void bridge.refreshStatus().then(result => {
-        if (!disposed && current === generation.current && request === statusRequest.current) setStatus(result)
-      }).catch(() => {
-        if (!disposed && current === generation.current && request === statusRequest.current)
-          setStatus(previous => previous ? { ...previous, runtime: 'Unavailable', credential: 'Unavailable' } : previous)
-      })
+      void bridge.refreshStatus().catch(() => { /* The shared observation remains unconfirmed. */ })
     })
+    window.addEventListener('focus', bridge.onWorkspaceFocus)
+    document.addEventListener('visibilitychange', bridge.statusObservations.expire)
     if (bridge.ready) bootstrap()
     const timer = setTimeout(() => { if (!disposed && !bridge.ready) { setBusy(false); setError('无法连接工作区，请从托盘打开 Quick Assistant，或关闭后重新打开工作区。'); setNotice('') } }, 12_000)
     if (!bridge.available) { setBusy(false); setError('请通过桌面 Main Workspace 打开此页面。'); setNotice('') }
-    return () => { disposed = true; generation.current++; unsubscribe(); unsubscribeLifecycle(); clearTimeout(timer) }
+    return () => {
+      disposed = true; generation.current++; unsubscribe(); unsubscribeLifecycle(); clearTimeout(timer)
+      window.removeEventListener('focus', bridge.onWorkspaceFocus)
+      document.removeEventListener('visibilitychange', bridge.statusObservations.expire)
+    }
   }, [bridge])
   useEffect(() => {
     const route = () => {
@@ -107,20 +112,16 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
   }, [notice, busy])
   const run = async (method?: NativeMethod) => {
     const current = generation.current
-    const request = method ? statusRequest.current : ++statusRequest.current
     setBusy(true); setError(''); setNotice(method ? '请在原生窗口中继续。' : '正在刷新本机状态…')
-    if (!method) setStatus(previous => previous ? { ...previous, runtime: 'Unavailable', credential: 'Unavailable' } : previous)
     try {
       if (method) await bridge.open(method)
-      else { const result = await bridge.refreshStatus(); if (current === generation.current && request === statusRequest.current) setStatus(result) }
+      else {
+        const result = await bridge.refreshStatus()
+        if (current === generation.current) setSessionInfo({ ...result, runtime: 'Unavailable', credential: 'Unavailable' })
+      }
       if (current === generation.current) setNotice(method ? '原生入口已打开' : '状态已刷新')
     } catch (problem) { if (current === generation.current) { setError(problem instanceof Error ? problem.message : '操作暂时不可用。'); setNotice('') } }
     finally { if (current === generation.current) { setBusy(false); if (method) heading.current?.focus({ preventScroll: true }) } }
-  }
-  const invalidateRuntimeObservation = (runtimeReachable: boolean) => {
-    statusRequest.current++
-    setStatus(previous => previous ? { ...previous, runtime: runtimeReachable ? previous.runtime : 'Unavailable',
-      credential: previous.credential === 'Ready' ? 'Unavailable' : previous.credential } : previous)
   }
   const current = pages.find(item => item.id === page)!
   const runtimeConfirmed = status?.runtime === 'Available' && status.credential === 'Ready'
@@ -162,13 +163,14 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
         {page === 'finance' && <span className="readonly-label"><Icon name="shield" />只读</span>}
       </header>
       <div className="page-content" aria-busy={busy}>
+        {sessionWarning && <p className="error" role="alert">{sessionWarning}</p>}
         {(['assistant', 'translate'] as const).map(kind => <div key={kind} hidden={page !== kind}>
           <OperationPage kind={kind} bridge={bridge} enabled={!!status && !busy} visible={page === kind} navigate={navigate} /></div>)}
         <div hidden={page !== 'conversations'}><ConversationsPage bridge={bridge} enabled={!!status && !busy} visible={page === 'conversations'} onMemoryDraft={draftFromSource} /></div>
         <div hidden={page !== 'memory'}><MemoryPage bridge={bridge} enabled={!!status && !busy} visible={page === 'memory'} registerLeave={registerLeave} registerDraft={registerDraft} openBackup={() => { void run('native.openMemoryBackup') }} /></div>
         <div hidden={page !== 'knowledge'}><KnowledgePage bridge={bridge} enabled={!!status && !busy} visible={page === 'knowledge'} onMemoryDraft={draftFromSource} /></div>
         {page === 'finance' && <FinancePage bridge={bridge} enabled={!!status && !busy} openSettings={() => navigate('settings', 'settings-finance-title')} />}
-        {page === 'settings' && <SettingsPage section={section} select={setSection} bridge={bridge} status={status} busy={busy} open={method => { void run(method) }} refresh={() => { void run() }} onRuntimeUnconfirmed={invalidateRuntimeObservation} navigate={navigate} />}
+        {page === 'settings' && <SettingsPage section={section} select={setSection} bridge={bridge} status={status} busy={busy} open={method => { void run(method) }} refresh={() => { void run() }} navigate={navigate} />}
         {error && <div role="alert" className="toast error">{error}<button title="关闭提示" onClick={() => setError('')}><Icon name="close" /></button></div>}
         {notice && <div role="status" className="toast">{busy ? <span className="spinner" /> : <Icon name="check" />}{notice}</div>}
       </div>

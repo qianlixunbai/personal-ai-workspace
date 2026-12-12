@@ -292,6 +292,19 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
 #endif
         return StorageStartupProbe.ReadAsync(new WorkspaceStatusProbe(runtime, ReadCredential), cancellation);
     }
+    private event Action? credentialChanged;
+    event Action? IWorkspaceNativeActions.CredentialChanged
+    {
+        add { credentialChanged += value; }
+        remove { credentialChanged -= value; }
+    }
+    private void NotifyCredentialChanged()
+    {
+#if MMF3_PROFILE_ACCEPTANCE && DEBUG
+        if (runtimeOwner is not null) return; // Uses the child's private token, not Credential Manager.
+#endif
+        credentialChanged?.Invoke();
+    }
     event Action<StorageStartupStatus>? IWorkspaceNativeActions.StorageStartupChanged
     {
         add {
@@ -638,6 +651,7 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
             if (acceptance is not null) file = acceptance.ValidateTokenImport(file);
 #endif
             credentials.Import(file);
+            NotifyCredentialChanged();
             RefreshCredentialStatus();
             // Authenticated probe confirms imported credential without creating a task.
             await ProbeCredentialAsync();
@@ -659,7 +673,9 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
 #if MMF3_ACCEPTANCE && DEBUG
             acceptance?.Validate();
 #endif
-            credentials.Forget(); RefreshCredentialStatus();
+            credentials.Forget();
+            NotifyCredentialChanged();
+            RefreshCredentialStatus();
         }
         catch (DesktopException error) { window.CredentialText.Text = error.Message; }
     }

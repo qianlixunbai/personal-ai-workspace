@@ -1,10 +1,10 @@
 import type { NativeMethod, ShellStatus } from '../bridge/contracts'
 import { StatusPanel } from '../components/StatusPanel'
 import { StorageSettings } from '../components/StorageSettings'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FinanceAccounts } from '../components/FinanceAccounts'
 import type { WorkspaceClient } from '../bridge/client'
-import type { ModelAction, ModelFact, ModelSnapshot, ModelExecutionInspection } from '../bridge/models'
+import type { ModelAction, ModelFact, ModelExecutionInspection } from '../bridge/models'
 import { ModelExecutionRecords } from '../components/ModelExecutionRecords'
 import { Icon } from '../components/Icon'
 import type { Page } from '../app/navigation'
@@ -25,10 +25,9 @@ const sections = [
 ] as const
 export type SettingsSection = typeof sections[number][0]
 
-export function SettingsPage({ bridge, status, busy, open, refresh, onRuntimeUnconfirmed, navigate, section, select }: {
+export function SettingsPage({ bridge, status, busy, open, refresh, navigate, section, select }: {
   section: SettingsSection; select: (target: SettingsSection) => void
   bridge: WorkspaceClient; status: ShellStatus | null; busy: boolean; open: (method: NativeMethod) => void; refresh: () => void
-  onRuntimeUnconfirmed: (runtimeReachable: boolean) => void
   navigate?: (page: Page) => void
 }) {
   useEffect(() => {
@@ -51,7 +50,7 @@ export function SettingsPage({ bridge, status, busy, open, refresh, onRuntimeUnc
       <div className="shortcut-row"><span>直接翻译选中的文字</span><kbd>Ctrl + Alt + Shift + T</kbd></div>
       <p className="hint">也可从托盘打开。Esc 关闭浮窗并清除本次内容；结果需要手动复制。</p></section></div>
     <div id="settings-connection" hidden={section !== 'settings-status-title'}>
-      <section className="card"><div className="card-heading"><h2 id="settings-status-title" tabIndex={-1}>本机运行状态</h2><button className="secondary" onClick={refresh} disabled={busy || !status}><Icon name="refresh" />刷新状态</button></div>
+      <section className="card"><div className="card-heading"><h2 id="settings-status-title" tabIndex={-1}>本机运行状态</h2><button className="secondary" onClick={refresh} disabled={busy || !bridge.ready}><Icon name="refresh" />刷新状态</button></div>
         <p className="hint">{!status || status.runtime !== 'Available' ? '下一步：刷新状态；若仍无法确认，请到“数据与存储”重新检查启动状态，并参照 docs/DEVELOPMENT.md 的启动与故障处理说明。'
           : status.credential !== 'Ready' ? '下一步：在原生窗口核对连接凭据；认证未通过前，模型与数据库可用性保持未知。'
           : '本机服务已响应并通过原生认证。请分别检查数据库和模型是否就绪。'}</p>
@@ -63,7 +62,7 @@ export function SettingsPage({ bridge, status, busy, open, refresh, onRuntimeUnc
         <details className="input-details"><summary>连接诊断</summary><dl className="status-list"><div><dt>运行中 Desktop 应用版本</dt><dd>{status?.applicationVersion && status.applicationVersion !== 'Unknown' ? status.applicationVersion : '未取得'}</dd></div><div><dt>运行中 Desktop 构建身份</dt><dd>{status?.applicationBuild ?? '未取得可靠构建身份'}</dd></div><div><dt>WebView2</dt><dd>{status?.webView ?? '等待检查'}</dd></div></dl><p className="hint">构建身份来自运行程序集内嵌信息，不代表当前源码、候选包或历史实机证据包相同，也不证明 Runtime 或模型就绪。</p></details></section>
     </div>
     <div hidden={section !== 'storage-title'}>
-      <StorageSettings bridge={bridge} enabled={!!status && !busy} onRuntimeUnconfirmed={onRuntimeUnconfirmed} />
+      <StorageSettings bridge={bridge} enabled={!!status && !busy} />
     </div>
     <div hidden={section !== 'models-title'}><ModelManagement bridge={bridge} enabled={!!status && !busy && status.runtime === 'Available' && status.credential === 'Ready'} /></div>
     <div id="settings-finance-title" tabIndex={-1} hidden={section !== 'settings-finance-title'}>
@@ -90,8 +89,8 @@ export function SettingsPage({ bridge, status, busy, open, refresh, onRuntimeUnc
 }
 
 function ModelManagement({ bridge, enabled }: { bridge: WorkspaceClient; enabled: boolean }) {
-  const [modelSnapshot, setSnapshot] = useState<ModelSnapshot | null>(null)
-  const snapshot = enabled ? modelSnapshot : null
+  const { model } = useSyncExternalStore(bridge.statusObservations.subscribe, bridge.statusObservations.getSnapshot)
+  const snapshot = enabled ? model.value : null
   const [handle, setHandle] = useState('')
   const [executions, setExecutions] = useState<ModelExecutionInspection | null>(null)
   const [working, setWorking] = useState(false)
@@ -100,29 +99,30 @@ function ModelManagement({ bridge, enabled }: { bridge: WorkspaceClient; enabled
   const generation = useRef(0)
   const inFlight = useRef(false)
   useEffect(() => {
-    const reset = () => { generation.current++; inFlight.current = false; setWorking(false); setSnapshot(null); setExecutions(null); setHandle(''); setMessage(''); setError('') }
+    const reset = () => { generation.current++; inFlight.current = false; setWorking(false); setExecutions(null); setHandle(''); setMessage(''); setError('') }
     const unsubscribe = bridge.onSession(reset)
     const unsubscribeLifecycle = bridge.onStorageStartup(reset)
     return () => { generation.current++; unsubscribe(); unsubscribeLifecycle() }
   }, [bridge])
-  useEffect(() => {
-    if (!enabled) { generation.current++; inFlight.current = false; setWorking(false); setSnapshot(null); setExecutions(null); setHandle(''); setMessage(''); setError('') }
-  }, [enabled])
+  useEffect(() => { if (!enabled) { setExecutions(null); setHandle('') } }, [enabled])
   const inspect = async () => {
     if (inFlight.current || !enabled) return
-    inFlight.current = true; const current = ++generation.current; setWorking(true); setSnapshot(null); setExecutions(null); setHandle(''); setError(''); setMessage('正在只读核对模型状态…')
+    inFlight.current = true; const current = ++generation.current; setWorking(true); setExecutions(null); setHandle(''); setError(''); setMessage('正在只读核对模型状态…')
     try {
       const next = await bridge.inspectModels()
-      if (current === generation.current) { setSnapshot(next); setHandle(''); setMessage('状态已更新，未加载模型。') }
-    } catch (problem) { if (current === generation.current) { setSnapshot(null); setError(problem instanceof Error ? problem.message : '模型状态不可用。'); setMessage('') } }
+      if (current === generation.current) setMessage(bridge.statusObservations.getSnapshot().model.value === next ? '本次只读检查未加载模型。' : '连接已变化，请重新检查。')
+    } catch (problem) { if (current === generation.current) { setError(problem instanceof Error ? problem.message : '模型状态不可用。'); setMessage('') } }
     finally { if (current === generation.current) { inFlight.current = false; setWorking(false) } }
   }
   const inspectExecutions = async () => {
     if (inFlight.current || !enabled) return
-    inFlight.current = true; const current = ++generation.current; setWorking(true); setSnapshot(null); setExecutions(null); setHandle(''); setError(''); setMessage('正在读取本地执行记录…')
+    const { shell } = bridge.statusObservations.getSnapshot()
+    inFlight.current = true; const current = ++generation.current; setWorking(true); setExecutions(null); setHandle(''); setError(''); setMessage('正在读取本地执行记录…')
     try {
       const next = await bridge.inspectModelExecutions()
-      if (current === generation.current) { setExecutions(next); setMessage('本地记录已读取；未联系 Ollama，也未修改执行状态。') }
+      if (current !== generation.current) return
+      if (bridge.statusObservations.getSnapshot().shell !== shell) { setMessage('连接已变化，请重新检查。'); return }
+      setExecutions(next); setMessage('本地记录已读取；未联系 Ollama，也未修改执行状态。')
     } catch (problem) {
       if (current === generation.current) { setError(problem instanceof Error ? problem.message : '执行记录暂时无法读取。'); setMessage('') }
     } finally { if (current === generation.current) { inFlight.current = false; setWorking(false) } }
@@ -135,10 +135,10 @@ function ModelManagement({ bridge, enabled }: { bridge: WorkspaceClient; enabled
     try {
       const result = await bridge.mutateModel(request)
       if (current !== generation.current) return
-      if (result.outcome !== 'CANCELLED') { setSnapshot(result.snapshot); setHandle('') }
+      setHandle('')
       setMessage(result.outcome === 'CANCELLED' ? '已拒绝或确认过期；未提交操作。' : result.outcome === 'UNKNOWN'
         ? '提交结果未知。仅核对当前状态，不自动重发；请只读刷新后人工核对 revision。' : '操作已完成；请刷新列表后继续。')
-    } catch (problem) { if (current === generation.current) { setSnapshot(null); setHandle(''); setError(problem instanceof Error ? problem.message : '模型操作被拒绝。'); setMessage('') } }
+    } catch (problem) { if (current === generation.current) { setHandle(''); setError(problem instanceof Error ? problem.message : '模型操作被拒绝。'); setMessage('') } }
     finally { if (current === generation.current) { inFlight.current = false; setWorking(false) } }
   }
   const s = snapshot?.status
@@ -147,7 +147,7 @@ function ModelManagement({ bridge, enabled }: { bridge: WorkspaceClient; enabled
   const idle = !!s && s.reserved + s.queued + s.executing + s.draining === 0 && !s.switching
   const disabled = !enabled || working
   const fact = (value: ModelFact | undefined, yes: string, no: string) => value === 'TRUE' ? yes : value === 'FALSE' ? no : '尚未确认'
-  const readyLabel = !s ? '尚未确认' : s.ready ? snapshot?.catalog && !snapshot.error && !s.error ? '本次报告 Ready' : '已有验证记录；本次可用性待确认' : '尚未就绪'
+  const readyLabel = !s ? '尚未确认' : s.ready ? snapshot?.catalog && !snapshot.error && !s.error && s.installed === 'TRUE' ? '本次报告 Ready' : '已有验证记录；本次可用性待确认' : '尚未就绪'
   const nextStep = !enabled ? '先在“连接与凭据”中刷新本机状态。Runtime 未确认可访问并通过原生认证时，Ollama 与模型状态未知。'
     : !s ? '点击“只读刷新模型”查看已安装的模型和验证状态。失败后可手动重试。'
     : s.uncertain ? '原执行缺少可核验的结束证明，恢复暂不可用。可只读刷新状态；重启或人工确认不能解除阻断。'
@@ -203,7 +203,7 @@ function ModelManagement({ bridge, enabled }: { bridge: WorkspaceClient; enabled
     </div>
     <p className="hint">普通切换不会主动释放旧模型。加载仍可能触发 Ollama 自动驱逐旧模型或其他客户端驻留模型；失败不自动恢复旧显存状态。每次操作均须原生确认。</p>
     <p className="hint">恢复需要原执行的所有权与结束证明。当前外部 Ollama 路径尚不能提供这项证明，因此保留未知执行记录并暂停恢复；人工勾选、模型驻留列表和本地任务数不能替代它。</p>
-    {executions && <ModelExecutionRecords inspection={executions} />}
+    {enabled && executions && <ModelExecutionRecords inspection={executions} />}
     <p className="hint">只支持已安装且通过审核的本地 metadata 子集；外部 local-only 配置未验证。Provider 声明 Vision 不表示 Workspace 支持图片处理。</p>
     </details>
     {error && <p role="alert" className="error">{error}</p>}{message && <p role="status">{message}</p>}

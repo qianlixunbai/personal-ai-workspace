@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { ShellStatus } from '../bridge/contracts'
 import type { Observation } from '../bridge/statusObservations'
@@ -6,21 +6,15 @@ import type { SettingsSection } from '../pages/SettingsPage'
 import { Icon } from './Icon'
 import type { Page } from '../app/navigation'
 
-// A presentation age limit, never an admission rule. No timer below issues bridge requests.
-export const observationFreshMs = 60_000
 type Summary = { label: string; detail: string; tone: 'unknown' | 'attention' | 'observed' }
 const unknown = (label: string, detail: string): Summary => ({ label, detail, tone: 'unknown' })
 const attention = (label: string, detail: string): Summary => ({ label, detail, tone: 'attention' })
 const observed = (label: string, detail: string): Summary => ({ label, detail, tone: 'observed' })
-function unavailable<T>(observation: Observation<T>, now: number, sourceTime?: string): Summary | null {
+function unavailable<T>(observation: Observation<T>): Summary | null {
   if (observation.phase === 'checking') return unknown('正在检查', '等待本次回执；旧结果不作为当前状态。')
   if (observation.phase === 'failed') return attention('检查失败', observation.reason ?? '请到对应设置区显式重新检查。')
   if (observation.phase === 'invalidated') return unknown('需要重新检查', observation.reason ?? '旧结果已失效。')
   if (!observation.value || observation.receivedAt === null) return unknown('尚未检查', '在对应设置中手动检查。')
-  const source = sourceTime ? Date.parse(sourceTime) : observation.receivedAt
-  if (now < observation.receivedAt || source > now) return unknown('检查时间待核对', '本机或来源时间发生偏差，请核对时间后重新检查。')
-  if (now - Math.min(source, observation.receivedAt) >= observationFreshMs)
-    return unknown('结果已过期', '上次检查已超过一分钟，请重新检查。')
   return null
 }
 type Jump = (section: SettingsSection) => void
@@ -43,17 +37,8 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
   bridge: WorkspaceClient; status: ShellStatus | null; navigate?: (page: Page) => void
 }) {
   const observations = useSyncExternalStore(bridge.statusObservations.subscribe, bridge.statusObservations.getSnapshot)
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const update = () => tick(value => value + 1)
-    const timer = setInterval(update, 5_000)
-    window.addEventListener('focus', update)
-    document.addEventListener('visibilitychange', update)
-    return () => { clearInterval(timer); window.removeEventListener('focus', update); document.removeEventListener('visibilitychange', update) }
-  }, [])
-  const clock = Date.now()
-  const { shell, startup, storage, model } = observations
-  const shellUnavailable = unavailable(shell, clock)
+  const { shell, startup, storage, model, index } = observations
+  const shellUnavailable = unavailable(shell)
   const runtime = shellUnavailable ?? (status?.runtime === 'Available' && shell.value?.runtime === 'Available'
     ? observed('本次检查可访问', '本机服务已响应。存储和模型需要分别检查。')
     : attention('Runtime 待确认', '请刷新连接状态，或查看 Runtime 启动观察。'))
@@ -63,13 +48,13 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
   const connectionConfirmed = !shellUnavailable && status?.runtime === 'Available' && status.credential === 'Ready'
     && shell.value?.runtime === 'Available' && shell.value.credential === 'Ready'
   const host = startup.value
-  const hostUnavailable = unavailable(startup, clock)
+  const hostUnavailable = unavailable(startup)
   const hostSummary = hostUnavailable ?? (host?.canQueryStorage
     ? observed('启动观察通过', '启动检查允许查询存储，结果见下方“数据存储”。')
     : attention(host?.failure === 'ADMISSION_DENIED' ? '启动准入未通过' : host?.runtime === 'STARTING' ? 'Runtime 正在启动' : '启动或认证待处理',
       `观察码：${host?.failure}。请查看启动观察中的处理说明，原有准入限制继续保留。`))
   const data = storage.value
-  const storageUnavailable = unavailable(storage, clock, data?.checkedAt)
+  const storageUnavailable = unavailable(storage)
   const storageSummary = storageUnavailable ?? (!connectionConfirmed ? unknown('连接待重新确认', '当前存储可用性未知，请先核对连接。')
     : data?.backend === 'SQLITE' ? unknown('当前使用 SQLite', '已确认当前存储方式，尚未验证 SQLite 的全部读写功能。')
     : data?.backend !== 'POSTGRESQL' ? attention('存储配置不受支持', '请到存储设置核对配置。')
@@ -78,7 +63,7 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
       : data.workspaceSchema !== 'V1_V2_READY' || data.knowledgeSchema !== 'READY'
         ? attention('PostgreSQL 结构待准备', `Workspace：${data.workspaceSchema}；Knowledge：${data.knowledgeSchema}。请核对功能所需结构，初始化与迁移仍需独立确认。`)
       : observed('PostgreSQL 本次可连接', `Workspace：${data.workspaceSchema}；Knowledge：${data.knowledgeSchema}。连接成功不证明所有功能读写正常。`))
-  const modelUnavailable = unavailable(model, clock)
+  const modelUnavailable = unavailable(model)
   const m = model.value
   const modelSummary = modelUnavailable ?? (!connectionConfirmed ? unknown('连接待重新确认', '请先核对 Runtime 与原生认证，再只读检查模型。')
     : m?.status.uncertain ? attention('模型执行仍受阻断', '原执行是否结束未知。AI 请求、切换、释放与恢复继续受原有保护。')
@@ -89,6 +74,8 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
     : !m.status.ready ? unknown('模型尚未就绪', '到模型设置核对安装、选择与验证要求。')
     : observed('检查时通过模型验证', `${m.status.activeModel}；本地执行 ${m.status.executing}、排队 ${m.status.queued}。不证明远端执行结束或其他客户端空闲。`))
   const modelConfirmed = modelSummary.tone === 'observed'
+  const indexState = connectionConfirmed ? index.value?.state : undefined
+  const indexLabel = indexState ? { READY: '检查时可用', BUILDING: '检查时正在重建', FAILED: '重建失败，请手动复查', STALE: '等待重建' }[indexState] : '待确认，请到知识库的“查找资料”复查'
   const dataFresh = !storageUnavailable && connectionConfirmed
   const pgSchemasReady = dataFresh && data?.backend === 'POSTGRESQL' && data.configurationTrust === 'TRUSTED_LOCAL'
     && data.connection === 'CONNECTED' && data.errorCode === 'NONE' && data.workspaceSchema === 'V1_V2_READY' && data.knowledgeSchema === 'READY'
@@ -106,7 +93,8 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
     <ul className="availability-list">
       <li><div><strong>阅读资料、管理记忆与对话记录</strong><p>{!connectionConfirmed ? '先核对连接，再到功能页面继续。' : pgSchemasReady
         ? '本次 PostgreSQL 结构检查通过；具体记录、私有源文件与读写仍由功能页面确认。'
-        : '记录与原文读写尚未在总览确认；存储检查不会读取你的资料。'}</p></div>
+        : '记录与原文读写尚未在总览确认；存储检查不会读取你的资料。'}</p>
+        <p>关键词索引：{indexLabel}</p></div>
         <div className="availability-actions"><button className="secondary" disabled={!navigate} onClick={() => navigate?.('knowledge')}>打开知识库</button>
           <button className="secondary" disabled={!navigate} onClick={() => navigate?.('memory')}>打开记忆</button>
           <button className="secondary" disabled={!navigate} onClick={() => navigate?.('conversations')}>打开对话</button></div></li>

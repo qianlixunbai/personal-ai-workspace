@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { StorageStatus, StorageStartupStatus } from '../bridge/storage'
 
@@ -34,49 +34,31 @@ const startupNext: Record<StorageStartupStatus['failure'], string> = {
   PROCESS_EXITED: '本次直属 Runtime 已退出；按开发说明重新启动，或使用已开放的原生显式重启流程。',
   STARTUP_CANCELLED: '本次启动已取消；需要继续时按开发说明显式启动。',
 }
-export function StorageSettings({ bridge, enabled, onRuntimeUnconfirmed }: {
-  bridge: WorkspaceClient; enabled: boolean; onRuntimeUnconfirmed: (runtimeReachable: boolean) => void
+export function StorageSettings({ bridge, enabled }: {
+  bridge: WorkspaceClient; enabled: boolean
 }) {
-  const [snapshot, setSnapshot] = useState<StorageStatus | null>(null)
-  const [startup, setStartup] = useState<StorageStartupStatus | null>(null)
-  const [configurationAction, setConfigurationAction] = useState<StorageStartupStatus['configurationAction'] | null>(null)
+  const observations = useSyncExternalStore(bridge.statusObservations.subscribe, bridge.statusObservations.getSnapshot)
+  const startup = observations.startup.value, snapshot = observations.storage.value
+  const configurationAction = startup?.configurationAction
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const generation = useRef(0), inFlight = useRef(false)
   useEffect(() => {
-    const reset = () => { generation.current++; inFlight.current = false; setSnapshot(null); setStartup(null); setConfigurationAction(null); setWorking(false); setError('') }
+    const reset = () => { generation.current++; inFlight.current = false; setWorking(false); setError('') }
     reset()
     const unsubscribe = bridge.onSession(reset)
     return () => { generation.current++; unsubscribe() }
   }, [bridge])
-  useEffect(() => { if (!enabled) { generation.current++; inFlight.current = false; setWorking(false); setSnapshot(null); setStartup(null); setError('') } }, [enabled])
-  useEffect(() => {
-    if (!enabled) return
-    return bridge.onStorageStartup(host => {
-      setStartup(host)
-      setConfigurationAction(host.configurationAction)
-      if (!host.canQueryStorage) {
-        generation.current++; inFlight.current = false; setWorking(false); setSnapshot(null); setError('')
-      }
-    })
-  }, [bridge, enabled])
   const inspect = async () => {
     if (!enabled || inFlight.current) return
-    inFlight.current = true; const current = ++generation.current; setWorking(true); setSnapshot(null); setStartup(null); setError('')
+    inFlight.current = true; const current = ++generation.current; setWorking(true); setError('')
     try {
       const host = await bridge.storageStartupStatus()
-      if (current !== generation.current) return
-      setStartup(host)
-      setConfigurationAction(host.configurationAction)
-      if (host.canQueryStorage) { const next = await bridge.storageStatus(); if (current === generation.current) setSnapshot(next) }
-      else onRuntimeUnconfirmed(host.runtime === 'AVAILABLE')
+      if (current !== generation.current || bridge.statusObservations.getSnapshot().startup.value !== host) return
+      if (host.canQueryStorage) await bridge.storageStatus()
     }
     catch (problem) {
-      if (current === generation.current) {
-        setStartup(null)
-        setError(problem instanceof Error ? problem.message : '存储状态暂时不可用。')
-        onRuntimeUnconfirmed(false)
-      }
+      if (current === generation.current) setError(problem instanceof Error ? problem.message : '存储状态暂时不可用。')
     }
     finally { if (current === generation.current) { inFlight.current = false; setWorking(false) } }
   }
@@ -85,6 +67,7 @@ export function StorageSettings({ bridge, enabled, onRuntimeUnconfirmed }: {
     inFlight.current = true; const current = ++generation.current; setWorking(true); setError('')
     try {
       await bridge.open('native.openDatabaseSettings')
+      if (current === generation.current) await bridge.refreshStatus()
       if (current === generation.current) { inFlight.current = false; await inspect() }
     }
     catch (problem) { if (current === generation.current) setError(problem instanceof Error ? problem.message : '原生数据库设置暂时不可用。') }
