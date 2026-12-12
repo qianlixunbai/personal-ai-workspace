@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,10 +18,83 @@ internal enum DatabaseSetupResult { CONFIGURED, NOT_CONFIGURED, READY, SAVED, AL
 // Uses the same pinned Runtime/JDK and original Native Gate, with no port or file transport.
 internal static class NativeDatabaseSetup
 {
-    internal static async Task<DatabaseSetupResult> ExecuteAsync(Mmf3AcceptanceLaunch profile, string action,
-        byte[]? configuration, CancellationToken cancellation)
+    // Terminal Development-only maintenance. No chooser, remembered selection, WebView or ordinary Runtime.
+    internal static int RunManaged(string[] args)
     {
-        if (action is not ("STATE" or "CHECK" or "SAVE!") || (configuration?.Length ?? 0) > 16384)
+        bool fresh = args is ["--managed-postgresql-create"];
+        if (!fresh && args is not ["--managed-postgresql-check", _, _]) return 2;
+        string profileId = fresh ? Guid.NewGuid().ToString("N") : args[1];
+        string instanceId = fresh ? Guid.NewGuid().ToString("N") : args[2];
+        string stage = "ADMISSION";
+        try
+        {
+            if (fresh)
+            {
+                using var sources = TrustedDevelopmentRuntimeSources.Open(withPostgres: true);
+                string root = Mmf3ProfileState.Prepare(profileId);
+                // A failed initialization must not appear as a pristine SQLite Profile.
+                using var intent = new FileStream(Path.Combine(root, "evidence", "managed-postgresql.intent"),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                intent.Write(Encoding.ASCII.GetBytes(instanceId));
+                intent.Flush(true);
+                Mmf3ProfileNative.Provision(profileId, sources.JnaJar);
+            }
+            var profile = Mmf3AcceptanceLaunch.Parse([Mmf3AcceptanceLaunch.Argument, profileId]);
+            using var single = new SingleInstance(profile.InstanceSuffix);
+            if (!single.IsPrimary) return 3;
+            stage = fresh ? "INITIALIZE" : "REGISTRATION";
+            using var instance = ManagedPostgresqlInstance.Open(profile, fresh, instanceId);
+            stage = "START";
+            instance.Start();
+            stage = fresh ? "PREPARE" : "VERIFY";
+            var result = ExecuteAsync(profile, fresh ? "FRESH" : "BOUND", null, CancellationToken.None, instance)
+                .GetAwaiter().GetResult();
+            if (result != (fresh ? DatabaseSetupResult.SAVED : DatabaseSetupResult.READY))
+                throw new IOException("PG_SETUP_" + result);
+            stage = "STOP";
+            instance.Stop();
+            Console.WriteLine($"WORKSPACE_PG17_V1\tV4_STOPPED\t{profileId}\t{instanceId}\t{instance.Port}\t{instance.SystemIdentifier}");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            string code = System.Text.RegularExpressions.Regex.IsMatch(error.Message, @"\APG_[A-Z_]{1,64}\z")
+                ? error.Message : "PG_UNAVAILABLE";
+            Console.Error.WriteLine($"WORKSPACE_PG17_V1\t{stage}\t{code}");
+            return 10;
+        }
+    }
+
+    private static byte[] Request(ManagedPostgresqlInstance instance, bool fresh)
+    {
+        instance.VerifyRunning();
+        if (!fresh) return Encoding.ASCII.GetBytes($"{instance.Port}/{instance.SystemIdentifier}");
+        byte[] password = instance.ReadPassword();
+        try
+        {
+            using var buffer = new MemoryStream(1024);
+            try
+            {
+                using var json = new Utf8JsonWriter(buffer);
+                json.WriteStartObject();
+                json.WriteNumber("port", instance.Port);
+                json.WriteString("systemIdentifier", instance.SystemIdentifier);
+                json.WriteString("dataDirectory", instance.DataDirectory);
+                json.WriteString("password", password);
+                json.WriteEndObject();
+                json.Flush();
+                return buffer.ToArray();
+            }
+            finally { CryptographicOperations.ZeroMemory(buffer.GetBuffer()); }
+        }
+        finally { CryptographicOperations.ZeroMemory(password); }
+    }
+
+    internal static async Task<DatabaseSetupResult> ExecuteAsync(Mmf3AcceptanceLaunch profile, string action,
+        byte[]? configuration, CancellationToken cancellation, ManagedPostgresqlInstance? instance = null)
+    {
+        if (instance is null ? action is not ("STATE" or "CHECK" or "SAVE!") || (configuration?.Length ?? 0) > 16384
+            : action is not ("FRESH" or "BOUND") || configuration is not null)
             return DatabaseSetupResult.CONFIGURATION_UNTRUSTED;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
@@ -39,6 +114,7 @@ internal static class NativeDatabaseSetup
             if (admitted)
             {
                 // No secrets until admission, and never a command line, environment variable or WebMessage.
+                if (instance is not null) configuration = Request(instance, action == "FRESH");
                 await child.StandardInput.BaseStream.WriteAsync(Encoding.ASCII.GetBytes(action + "\n"), deadline.Token);
                 if (configuration is not null) await child.StandardInput.BaseStream.WriteAsync(configuration, deadline.Token);
                 child.StandardInput.Close();
@@ -54,7 +130,8 @@ internal static class NativeDatabaseSetup
             if (success && (!admitted || !(action switch
                 {
                     "STATE" => result is DatabaseSetupResult.CONFIGURED or DatabaseSetupResult.NOT_CONFIGURED,
-                    "CHECK" => result == DatabaseSetupResult.READY,
+                    "CHECK" or "BOUND" => result == DatabaseSetupResult.READY,
+                    "FRESH" => result == DatabaseSetupResult.SAVED,
                     "SAVE!" => result is DatabaseSetupResult.SAVED or DatabaseSetupResult.ALREADY_CONFIGURED,
                     _ => false
                 }))) throw new IOException();
@@ -65,6 +142,7 @@ internal static class NativeDatabaseSetup
         catch (Exception) { return DatabaseSetupResult.ADMISSION_DENIED; }
         finally
         {
+            if (instance is not null && configuration is not null) CryptographicOperations.ZeroMemory(configuration);
             job.Dispose();
             try
             {

@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$JavaHome, [string]$DistributionName = '')
+param([Parameter(Mandatory)][string]$JavaHome, [string]$DistributionName = '', [string]$PostgresArchive = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -22,6 +22,12 @@ if ($DistributionName) {
     }
     $stage = Join-Path $artifacts ('.development-package-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($stage) | Out-Null
+}
+$postgresHome = $null
+if ($PostgresArchive) {
+    $base = if ($stage) { $stage } else { Join-Path $repo ('.verification/pg-' + [Guid]::NewGuid().ToString('N')) }
+    $postgresHome = Join-Path $base 'runtime/postgres/17.12'
+    $postgresPins = Expand-DevelopmentPostgres ([IO.Path]::GetFullPath($PostgresArchive)) $postgresHome
 }
 # Explicit local-source/toolchain trust at build time. No runtime-supplied expected hashes.
 $previousJavaHome = $env:JAVA_HOME
@@ -65,6 +71,7 @@ if ($stage) {
 $paths = @((Join-Path $sourceJava 'release'), $sourceJar, $sourceJna)
 if ($stage) { $paths = @(Get-ChildItem -LiteralPath (Join-Path $stage 'runtime') -File -Recurse | Select-Object -ExpandProperty FullName) }
 else {
+    if ($postgresHome) { $paths += $postgresPins.Keys }
     foreach ($folder in @('bin', 'lib', 'conf')) {
         $paths += @(Get-ChildItem -LiteralPath (Join-Path $JavaHome $folder) -File -Recurse | Where-Object Name -ne 'src.zip' | Select-Object -ExpandProperty FullName)
     }
@@ -75,12 +82,20 @@ $files = @(foreach ($path in ($paths | Sort-Object -Unique)) {
         if ((Get-Item -LiteralPath $part -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked development source rejected.' }
     }
     $name = if ($stage) { $absolute.Substring($stage.Length + 1).Replace('\', '/') } else { $absolute }
-    [ordered]@{ Path=$name; Sha256=(Get-FileHash -LiteralPath $absolute).Hash.ToLowerInvariant() }
+    $hash = (Get-FileHash -LiteralPath $absolute).Hash
+    if ($postgresHome -and $absolute.StartsWith($postgresHome + '\', [StringComparison]::OrdinalIgnoreCase) -and
+        $postgresPins[$absolute] -ne $hash) { throw 'PostgreSQL file differs from reviewed archive.' }
+    [ordered]@{ Path=$name; Sha256=$hash.ToLowerInvariant() }
 })
 [IO.Directory]::CreateDirectory((Split-Path -Parent $manifest)) | Out-Null
 if ($stage) { $sourceJava = 'runtime/java'; $sourceJar = 'runtime/personal-ai-workspace.jar'; $sourceJna = 'runtime/jna-5.17.0.jar' }
-[ordered]@{Format=$format; JavaHome=$sourceJava; RuntimeJar=$sourceJar; JnaJar=$sourceJna; Files=$files} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
-if ((Get-Item -LiteralPath $manifest).Length -gt 131072) { throw 'Source manifest exceeds Desktop bound.' }
+$sources = [ordered]@{Format=$format; JavaHome=$sourceJava; RuntimeJar=$sourceJar; JnaJar=$sourceJna; Files=$files}
+if ($postgresHome) {
+    if (@($files | Where-Object { $_.Path -like 'runtime/postgres/*' -or $postgresPins.ContainsKey($_.Path) }).Count -ne $postgresPins.Count) { throw 'Incomplete PostgreSQL payload.' }
+    $sources.PostgresHome = if ($stage) { 'runtime/postgres/17.12' } else { $postgresHome }
+}
+$sources | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
+if ((Get-Item -LiteralPath $manifest).Length -gt 262144) { throw 'Source manifest exceeds Desktop bound.' }
 if ($stage) {
     # Keep the reviewed Development-only helper bytes and its external .NET 10 prerequisite.
     & dotnet publish (Join-Path $repo 'desktop/src/PersonalAiWorkspace.Desktop/PersonalAiWorkspace.Desktop.csproj') -c Debug -r win-x64 --self-contained true `
@@ -94,10 +109,12 @@ if ($stage) {
     $payload = @(Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
         [ordered]@{path=$_.FullName.Substring($stage.Length + 1).Replace('\', '/'); sha256=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(); bytes=$_.Length}
     })
-    [ordered]@{format='WORKSPACE_DEVELOPMENT_BUNDLE_V1'; trust='DEVELOPMENT_ONLY'; productionGo=$false; installer=$false; updatesEnabled=$false;
+    $bundle = [ordered]@{format='WORKSPACE_DEVELOPMENT_BUNDLE_V1'; trust='DEVELOPMENT_ONLY'; productionGo=$false; installer=$false; updatesEnabled=$false;
         rid='win-x64'; commit=(& git rev-parse HEAD).Trim(); sourceDirty=[bool]((& git status --porcelain) | Out-String).Trim();
         requiredNativeHelperRuntime='Microsoft.NETCore.App 10.0.x x64'; requiredWebView2='Microsoft Edge WebView2 Evergreen Runtime'; files=$payload
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'development-bundle.json') -Encoding utf8NoBOM
+    }
+    if ($postgresHome) { $bundle.postgres = $postgresRelease }
+    $bundle | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'development-bundle.json') -Encoding utf8NoBOM
     Assert-DevelopmentBundle $stage | Out-Null
     # Both resolved paths are task-owned children of artifacts; no existing directory is moved/deleted.
     if ([IO.Path]::GetDirectoryName($stage) -cne $artifacts -or [IO.Path]::GetDirectoryName($destination) -cne $artifacts) { throw 'Unsafe bundle destination.' }
@@ -106,6 +123,12 @@ if ($stage) {
     [ordered]@{result='BUILT_DEVELOPMENT_BUNDLE'; directory=$destination; archive=$destination + '.zip'; archiveSha256=(Get-FileHash -LiteralPath ($destination + '.zip')).Hash.ToLowerInvariant(); productionGo=$false; installer=$false} | ConvertTo-Json
     return
 }
-& dotnet build (Join-Path $repo 'desktop/src/PersonalAiWorkspace.Desktop/PersonalAiWorkspace.Desktop.csproj') --no-restore '-p:Mmf3ProfileAcceptanceBuild=true' '-p:Mmf3AcceptanceBuild=false' '-p:FrontendSkipBuild=true' "-p:TrustedDevelopmentManifest=$manifest" -v minimal
+# A prior Debug output can contain a newer, untrusted PreserveNewest helper. Isolate managed builds.
+$outputArgs = if ($postgresHome) { @('-o', (Join-Path $base 'desktop')) } else { @() }
+& dotnet build (Join-Path $repo 'desktop/src/PersonalAiWorkspace.Desktop/PersonalAiWorkspace.Desktop.csproj') @outputArgs --no-restore '-p:Mmf3ProfileAcceptanceBuild=true' '-p:Mmf3AcceptanceBuild=false' '-p:FrontendSkipBuild=true' "-p:TrustedDevelopmentManifest=$manifest" -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'Profile Desktop build failed.' }
+if ($postgresHome) {
+    Assert-DevelopmentBootstrap (Join-Path $base 'desktop/NativeBootstrap')
+    Write-Host "Development maintenance entry: $(Join-Path $base 'desktop/PersonalAiWorkspace.Desktop.exe')"
+}
 [ordered]@{result='BUILT_DEVELOPMENT_ONLY'; head=(& git rev-parse HEAD);manifestSha256=(Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant();jarSha256=(Get-FileHash -LiteralPath $jar).Hash.ToLowerInvariant();sources=$files.Count;productionGo=$false} | ConvertTo-Json

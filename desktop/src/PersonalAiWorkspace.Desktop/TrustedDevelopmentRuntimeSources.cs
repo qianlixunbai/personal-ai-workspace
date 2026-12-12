@@ -14,13 +14,15 @@ namespace PersonalAiWorkspace.Desktop;
 internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
 {
     internal sealed record Source(string Path, string Sha256);
-    internal sealed record Manifest(int Format, string JavaHome, string RuntimeJar, string JnaJar, Source[] Files);
-    private readonly List<FileStream> pins = new();
+    internal sealed record Manifest(int Format, string JavaHome, string RuntimeJar, string JnaJar, Source[] Files, string? PostgresHome = null);
+    private readonly List<IDisposable> pins = new();
     internal string Java { get; private set; } = "";
     internal string Jar { get; private set; } = "";
     internal string JarSha256 { get; private set; } = "";
     internal string JnaJar { get; private set; } = "";
-    internal static TrustedDevelopmentRuntimeSources Open()
+    private string? PostgresHome { get; set; }
+    internal string PostgresBin => Path.Combine(PostgresHome ?? throw new IOException("PostgreSQL runtime unavailable"), "bin");
+    internal static TrustedDevelopmentRuntimeSources Open(bool withPostgres = false)
     {
 #if MMF3_PROFILE_ACCEPTANCE && DEBUG
         var result = new TrustedDevelopmentRuntimeSources();
@@ -28,7 +30,7 @@ internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
         {
             using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("TrustedDevelopmentRuntimeSources")
                 ?? throw new IOException("Explicit reviewed development build required");
-            if (resource.Length > 131072) throw new IOException();
+            if (resource.Length > 262144) throw new IOException();
             var manifest = JsonSerializer.Deserialize<Manifest>(resource, new JsonSerializerOptions
                 { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow }) ?? throw new IOException();
             if (manifest.Format is not (2 or 3) || manifest.Files.Length is < 5 or > 2048) throw new IOException();
@@ -37,7 +39,8 @@ internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
                 // Only this opt-in Debug build accepts bundled sources. The expected hashes
                 // remain embedded in Desktop, never read from a sidecar or command line.
                 if (manifest.JavaHome != "runtime/java" || manifest.RuntimeJar != "runtime/personal-ai-workspace.jar"
-                    || manifest.JnaJar != "runtime/jna-5.17.0.jar") throw new IOException();
+                    || manifest.JnaJar != "runtime/jna-5.17.0.jar"
+                    || manifest.PostgresHome is not (null or "runtime/postgres/17.12")) throw new IOException();
                 string Resolve(string path)
                 {
                     if (!System.Text.RegularExpressions.Regex.IsMatch(path, @"\Aruntime/[A-Za-z0-9_./+-]+\z")
@@ -45,6 +48,7 @@ internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
                     return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, path.Replace('/', Path.DirectorySeparatorChar)));
                 }
                 manifest = manifest with { JavaHome = Resolve(manifest.JavaHome), RuntimeJar = Resolve(manifest.RuntimeJar),
+                    PostgresHome = manifest.PostgresHome is null ? null : Resolve(manifest.PostgresHome),
                     JnaJar = Resolve(manifest.JnaJar), Files = manifest.Files.Select(f => f with { Path = Resolve(f.Path) }).ToArray() };
             }
             result.Java = Path.Combine(manifest.JavaHome, "bin", "java.exe"); result.Jar = manifest.RuntimeJar; result.JnaJar = manifest.JnaJar;
@@ -55,17 +59,48 @@ internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
                 || !manifest.Files.Any(f => f.Path == Path.Combine(manifest.JavaHome, "bin", "server", "jvm.dll"))
                 || manifest.Files.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != manifest.Files.Length)
                 throw new IOException();
+            var postgresFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // SQLite and legacy Profiles do not load or depend on optional maintenance binaries.
+            if (withPostgres && manifest.PostgresHome is null) throw new IOException("PG_COMPONENTS_MISSING");
+            if (withPostgres && manifest.PostgresHome is { } pg)
+            {
+                // Pin the executable, DLL and initdb input directory chains before opening their files.
+                foreach (string folder in new[] { "bin", "lib", Path.Combine("share", "extension") })
+                    result.pins.Add(WindowsSecurity.WindowsProfileSecurity.HoldDirectories(Path.Combine(pg, folder)));
+            }
             foreach (var source in manifest.Files)
             {
+                bool postgres = manifest.PostgresHome != null && source.Path.StartsWith(manifest.PostgresHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                if (postgres && !withPostgres) continue;
                 if (!Path.IsPathFullyQualified(source.Path) || source.Path.StartsWith("\\\\", StringComparison.Ordinal)
                     || Path.GetFullPath(source.Path) != source.Path || source.Sha256.Length != 64
-                    || source.Path != result.Jar && source.Path != result.JnaJar && !source.Path.StartsWith(manifest.JavaHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException();
+                    || !postgres && source.Path != result.Jar && source.Path != result.JnaJar && !source.Path.StartsWith(manifest.JavaHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException();
                 for (string? part = source.Path; part is not null; part = Path.GetDirectoryName(part))
                     if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) throw new IOException();
                 var pin = new FileStream(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 result.pins.Add(pin);
                 if (!Convert.ToHexString(SHA256.HashData(pin)).Equals(source.Sha256, StringComparison.OrdinalIgnoreCase)) throw new IOException();
                 if (source.Path == result.Jar) result.JarSha256 = source.Sha256.ToLowerInvariant();
+                if (postgres) postgresFiles.Add(source.Path);
+            }
+            if (withPostgres && manifest.PostgresHome is { } home)
+            {
+                // An extra DLL or extension next to the pinned files must not enter the loader search path.
+                foreach (string exe in new[] { "initdb.exe", "postgres.exe", "pg_ctl.exe", "pg_controldata.exe" })
+                    if (!postgresFiles.Contains(Path.Combine(home, "bin", exe))) throw new IOException();
+                void VerifyTree(string directory)
+                {
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+                    {
+                        var attributes = File.GetAttributes(entry);
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) throw new IOException();
+                        if ((attributes & FileAttributes.Directory) != 0) VerifyTree(entry);
+                        else if (!postgresFiles.Remove(entry)) throw new IOException();
+                    }
+                }
+                VerifyTree(home);
+                if (postgresFiles.Count != 0) throw new IOException();
+                result.PostgresHome = home;
             }
             string release = File.ReadAllText(Path.Combine(manifest.JavaHome, "release"));
             if (!release.Contains("JAVA_VERSION=\"21.", StringComparison.Ordinal) && !release.Contains("JAVA_VERSION=\"21\"", StringComparison.Ordinal)) throw new IOException();

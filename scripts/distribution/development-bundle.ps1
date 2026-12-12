@@ -1,6 +1,47 @@
 # Build/inspection tooling only. This manifest proves completeness, not publisher identity.
 Set-StrictMode -Version Latest
 
+# PostgreSQL Windows x64 server archive and corresponding .sha256 published at
+# https://www.enterprisedb.com/download-postgresql-binaries (17.12, build 4).
+$postgresRelease = [ordered]@{
+    version='17.12-4'
+    source='https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip'
+    sha256='a8cc32b7b87f849fe02f53a07a08f5f3fea1941bd607d347f1454e0502806a08'
+    prerequisite='Microsoft Visual C++ v14 Redistributable x64'
+}
+function Expand-DevelopmentPostgres([string]$Archive, [string]$PostgresHome) {
+    if (Test-Path -LiteralPath $PostgresHome) { throw 'PostgreSQL destination already exists.' }
+    for ($part = [IO.Path]::GetFullPath($PostgresHome); $part; $part = [IO.Path]::GetDirectoryName($part)) {
+        if ((Test-Path -LiteralPath $part) -and ((Get-Item -LiteralPath $part -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked PostgreSQL output rejected.' }
+    }
+    # Hold the verified archive open through extraction. No workstation PostgreSQL, pgAdmin, installer or user state.
+    $pins = @{}
+    $stream = [IO.File]::OpenRead($Archive)
+    try {
+        if ((Get-FileHash -InputStream $stream).Hash -ne $postgresRelease.sha256) { throw 'PostgreSQL archive SHA-256 mismatch.' }
+        $stream.Position = 0
+        $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
+        try {
+            foreach ($entry in $zip.Entries) {
+                if (!$entry.FullName.StartsWith('pgsql/') -or !$entry.Name) { continue }
+                $path = $entry.FullName.Substring(6)
+                if ($path -cnotin @('server_license.txt','commandlinetools_3rd_party_licenses.txt') -and
+                    $path -cnotmatch '^bin/(initdb|postgres|pg_ctl|pg_controldata)\.exe$' -and
+                    $path -cnotmatch '^bin/(icu(dt|in|uc)67|lib(crypto-3-x64|ssl-3-x64|pq|iconv-2|intl-9|lz4|xml2|zstd)|zlib1)\.dll$' -and
+                    $path -cnotmatch '^lib/(plpgsql|dict_snowball|.*_and_.*)\.dll$' -and
+                    $path -cnotmatch '^share/([^/]+|extension/plpgsql[.-].+|(timezone|timezonesets|tsearch_data)/.+)$') { continue }
+                if ($path -cnotmatch '^[A-Za-z0-9_./+-]+$' -or $path.Split('/') -contains '..') { throw 'Invalid PostgreSQL archive path.' }
+                $file = Join-Path $PostgresHome $path
+                [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
+                $source = $entry.Open()
+                try { $pins[$file] = (Get-FileHash -InputStream $source).Hash } finally { $source.Dispose() }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file, $false)
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
+    return $pins
+}
+
 function Copy-DevelopmentNotices([string]$Root, [string]$NuGetRoot, [string]$FrontendRoot) {
     # Read the exact runtime/SDK package versions in the published payload.
     $config = Get-Content -LiteralPath (Join-Path $Root 'PersonalAiWorkspace.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json
@@ -87,6 +128,14 @@ function Assert-DevelopmentBundle([string]$Root) {
         'ThirdPartyNotices/WebView2-LICENSE.txt', 'ThirdPartyNotices/WebView2-NOTICE.txt', 'ThirdPartyNotices/react-LICENSE.txt', 'ThirdPartyNotices/react-dom-LICENSE.txt',
         'ThirdPartyNotices/Open-XML-SDK.txt', 'ThirdPartyNotices/jsdiff.txt', 'ThirdPartyNotices/react-error-boundary.txt')) {
         if (-not $names.Contains($path)) { throw 'Required bundle payload missing.' }
+    }
+    if ($manifest.PSObject.Properties['postgres'] -or ($names -like 'runtime/postgres/*')) {
+        if ($manifest.postgres.version -cne $postgresRelease.version -or $manifest.postgres.sha256 -cne $postgresRelease.sha256 -or
+            $manifest.postgres.source -cne $postgresRelease.source) { throw 'Invalid PostgreSQL distribution identity.' }
+        foreach ($required in @('bin/initdb.exe','bin/pg_ctl.exe','bin/postgres.exe','bin/pg_controldata.exe','share/postgres.bki',
+            'lib/plpgsql.dll','server_license.txt','commandlinetools_3rd_party_licenses.txt')) {
+            if (!$names.Contains("runtime/postgres/17.12/$required")) { throw 'Missing PostgreSQL component.' }
+        }
     }
     $config = Get-Content -LiteralPath (Join-Path $Root 'PersonalAiWorkspace.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json
     if ($config.runtimeOptions.PSObject.Properties['frameworks'] -or -not $config.runtimeOptions.PSObject.Properties['includedFrameworks']) { throw 'Self-contained Desktop required.' }

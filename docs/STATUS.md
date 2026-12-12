@@ -1,8 +1,12 @@
 # 当前状态
 
+2026-12-12 **B3 / C1**（基线 `29b5ad2`）。受信开发构建的 `-PostgresArchive` 仅接受[固定摘要的 EDB 17.12-4 Windows x64 ZIP](../scripts/distribution/development-bundle.ps1)。[维护入口](../scripts/distribution/README-development.txt)在当前用户下显式新建隔离实例和首个合成 Profile，或按原登记重开。V4 区分空库身份和未来的导入回执。旧库不自动升级，默认后端不变。
+
+实际非提权开发机已验证受管初始化、Flyway V1–V4、应用角色业务写入与重读、越权和结构漂移拒绝、端口占用及待恢复拒绝、停库和重开。失败保留现场，停用该入口即可隔离。干净 Windows、意外退出后的接管、多 Profile 及日常 Desktop 生命周期未验收。未开放个人导入恢复或生产发布。
+
 2026-12-12 **B2 知识问答历史**（基线 `7fd6742`）。[Workspace Flyway V3](../src/main/resources/db/workspace/migration/V3__knowledge_answer_history.sql) 仅在全新 PostgreSQL 17 合成 Profile 启用。只有[隔离验证夹具](../src/test/java/io/github/qianlixunbai/workspace/persistence/SyntheticHistoryProfile.java)签发空来源证明。旧 V1/V2 混合工作区继续使用本机历史库，遇到缺少证明的 V3 会拒绝启动。保留原工作区和数据库，禁止就地升级。旧备份协议未扩展。
 
-Windows 原生准入及隔离 PostgreSQL 17.11 验证了合成回答、引用、分页、容量、重开和删除。另用临时探针验证了旧历史重开、未知版本拒绝、权限及约束异常拒绝，并在真实提交后模拟回执丢失，核对未重复写入。未迁移个人数据，未运行真实模型或整包恢复。B3 尚未实施。
+Windows 原生准入及隔离 PostgreSQL 17.11 验证了合成回答、引用、分页、容量、重开和删除。另用临时探针验证了旧历史重开、未知版本拒绝、权限及约束异常拒绝，并在真实提交后模拟回执丢失，核对未重复写入。未迁移个人数据，未运行真实模型或整包恢复。当时 B3 尚未实施。
 
 2026-11-12 [工作集恢复版本选择](engineering/KNOWLEDGE-WORKSET-VERSION-REVIEW-REPORT.md)：恢复预览支持逐项保留文件版本、明确采用核对到的当前版本或移出范围，最终确认才替换清单；不自动查找、不改原文件、不跟随之后的新版本，空范围不扩大。5 项前端场景、类型检查及隔离生产前端构建通过，无后端／权限改动。Java 编译与桌面旧阻塞保持；自有进程退出、共享锁释放，产品启动仍 1/2，`productionGo=false`。
 

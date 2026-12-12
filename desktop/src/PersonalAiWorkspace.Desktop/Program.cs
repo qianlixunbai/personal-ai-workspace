@@ -16,6 +16,8 @@ internal static class Program
         if (args.Length > 0 && args[0] is "--clipboard-snapshot" or "--clipboard-read" or "--clipboard-restore")
             return NativeCopyPort.RunWorker(args[0], args);
 #if MMF3_PROFILE_ACCEPTANCE && DEBUG
+        if (args.Length > 0 && args[0].StartsWith("--managed-postgresql", StringComparison.Ordinal))
+            return NativeDatabaseSetup.RunManaged(args);
         if (args.Length > 0 && args[0].StartsWith("--recover-development-workspace", StringComparison.Ordinal))
         {
             try

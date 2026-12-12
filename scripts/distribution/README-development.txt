@@ -3,7 +3,21 @@ Personal AI Workspace - Windows 原生安全开发包
 DEVELOPMENT ONLY / UNSIGNED / Production GO PENDING
 此 ZIP 使用经本机审查的构建和工具链，不是安装器或正式发布。
 
-2026-11-10 知识、记忆与会话流程整合开发版（最新产品改动 1e65271）：
+2026-12-12 · B3 / C1 隔离维护（仅含 runtime/postgres/17.12 的开发包）
+普通启动方式、默认后端及上次所选工作区保持不变。仅供新建合成数据，禁止用于个人迁移。
+本机需 Microsoft Visual C++ v14 x64、Microsoft.NETCore.App 10.0.x x64。无须安装数据库服务。
+在解压目录用 PowerShell 运行下列命令，管道用于显示 Windows 图形程序的维护结果。
+
+  .\PersonalAiWorkspace.Desktop.exe --managed-postgresql-create | Out-String
+  .\PersonalAiWorkspace.Desktop.exe --managed-postgresql-check <ProfileID> <InstanceID> | Out-String
+
+第一条每次创建一个新 Profile 和一个新实例。返回 V4_STOPPED 后依次为 ProfileID、InstanceID、端口和集群系统标识。
+第二条用第一条返回的两个 ID 重启原实例，核验绑定并正常停库。成功退出码为 0。失败时请保留目录和登记，不要重建。
+数据在当前 Windows 用户 PersonalAIWorkspace.Development 下的 Profiles 和 Database/17，随包程序不保存数据。
+PostgreSQL 17.12-4 来自 EDB Windows x64 ZIP，来源与 SHA-256 见 development-bundle.json。
+许可文本位于 runtime/postgres/17.12。本包仅限本地开发，未完成第三方再分发及干净机验收。
+
+历史记录 · 2026-11-10 知识、记忆与会话流程整合开发版（产品改动 1e65271）：
 准确构建提交及全部文件哈希见本包 development-bundle.json；仅供本地开发使用，旧包保留。
 本次纳入此前尚未打包的五项流程：
 1. 资料原文中明确选择文字，生成带版本与范围出处的记忆草稿；审阅、编辑后再明确保存。
