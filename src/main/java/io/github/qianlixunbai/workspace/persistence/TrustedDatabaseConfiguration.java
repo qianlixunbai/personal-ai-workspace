@@ -746,7 +746,10 @@ public final class TrustedDatabaseConfiguration {
     // No JNA / Crypt32 initialization before profileRoot() has completed the existing gate.
     static final class Protection {
         static byte[] unprotect(byte[] bytes) throws Failure {
-            try { return com.sun.jna.platform.win32.Crypt32Util.cryptUnprotectData(bytes, null, 1, null); }
+            return unprotect(bytes, null);
+        }
+        static byte[] unprotect(byte[] bytes, byte[] entropy) throws Failure {
+            try { return com.sun.jna.platform.win32.Crypt32Util.cryptUnprotectData(bytes, entropy, 1, null); }
             catch (RuntimeException | LinkageError rejected) { throw new Failure(Reason.CREDENTIAL_UNAVAILABLE); }
         }
         static byte[] protect(byte[] bytes) throws Failure {

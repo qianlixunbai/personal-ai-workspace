@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -65,31 +64,6 @@ internal static class NativeDatabaseSetup
         }
     }
 
-    private static byte[] Request(ManagedPostgresqlInstance instance, bool fresh)
-    {
-        instance.VerifyRunning();
-        if (!fresh) return Encoding.ASCII.GetBytes($"{instance.Port}/{instance.SystemIdentifier}");
-        byte[] password = instance.ReadPassword();
-        try
-        {
-            using var buffer = new MemoryStream(1024);
-            try
-            {
-                using var json = new Utf8JsonWriter(buffer);
-                json.WriteStartObject();
-                json.WriteNumber("port", instance.Port);
-                json.WriteString("systemIdentifier", instance.SystemIdentifier);
-                json.WriteString("dataDirectory", instance.DataDirectory);
-                json.WriteString("password", password);
-                json.WriteEndObject();
-                json.Flush();
-                return buffer.ToArray();
-            }
-            finally { CryptographicOperations.ZeroMemory(buffer.GetBuffer()); }
-        }
-        finally { CryptographicOperations.ZeroMemory(password); }
-    }
-
     internal static async Task<DatabaseSetupResult> ExecuteAsync(Mmf3AcceptanceLaunch profile, string action,
         byte[]? configuration, CancellationToken cancellation, ManagedPostgresqlInstance? instance = null)
     {
@@ -114,7 +88,7 @@ internal static class NativeDatabaseSetup
             if (admitted)
             {
                 // No secrets until admission, and never a command line, environment variable or WebMessage.
-                if (instance is not null) configuration = Request(instance, action == "FRESH");
+                if (instance is not null) configuration = instance.AuthorizeSetup(child.Id, action == "FRESH");
                 await child.StandardInput.BaseStream.WriteAsync(Encoding.ASCII.GetBytes(action + "\n"), deadline.Token);
                 if (configuration is not null) await child.StandardInput.BaseStream.WriteAsync(configuration, deadline.Token);
                 child.StandardInput.Close();

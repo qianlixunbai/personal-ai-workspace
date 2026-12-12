@@ -10,7 +10,8 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
-import java.nio.file.Path;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.sql.*;
 import java.util.*;
@@ -37,16 +38,36 @@ final class ManagedWorkspaceTarget {
         String id = root.getFileName().toString();
         if (!id.matches("[a-f0-9]{32}")) throw new IOException();
         String database = "paw_w_" + id, owner = "w_owner_" + id, app = "w_app_" + id;
+        // No caller-supplied JDBC target or administrator password. The native owner wraps
+        // the pinned registration for this admitted child only, after verifying the listener.
         if (request.length > 16384) throw new IOException();
-        var input = JSON.readTree(request);
-        if (!input.isObject() || input.size() != 4 || !input.path("port").isIntegralNumber()
-                || !input.path("port").canConvertToInt() || !input.path("systemIdentifier").isString()
-                || !input.path("password").isString() || !input.path("dataDirectory").isString()) throw new IOException();
-        String system = input.path("systemIdentifier").asString(), password = input.path("password").asString();
-        int port = input.path("port").intValue();
-        Path directory = Path.of(input.path("dataDirectory").asString());
-        if (port <= 1024 || port == 5432 || port > 65535 || !directory.isAbsolute()
-                || !system.matches("[1-9][0-9]{0,19}") || !password.matches("[0-9a-f]{64}")) throw new IOException();
+        Path intent = root.resolve("evidence/managed-postgresql.intent");
+        String instance = new String(readBounded(intent, 32), StandardCharsets.US_ASCII);
+        if (!instance.matches("[a-f0-9]{32}")) throw new IOException();
+        Path parent = root.getParent().getParent().resolve("Database/17");
+        Path clusterRoot = parent.resolve(instance), directory = clusterRoot.resolve("data");
+        var registration = readBounded(parent.resolve(instance + ".dpapi"), 16384);
+        String purpose = "PAW-PG17/FRESH/" + ProcessHandle.current().pid();
+        if (!Arrays.equals(registration, Protection.unprotect(request, purpose.getBytes(StandardCharsets.US_ASCII))))
+            throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
+        String entropy = "PAW-PG17/1/" + instance + "/" + id + "/" + Identity.read(clusterRoot, true) + "/"
+                + Identity.read(directory, true) + "/" + Identity.read(root, true);
+        byte[] plain = Protection.unprotect(registration, entropy.getBytes(StandardCharsets.US_ASCII));
+        int port;
+        String system, password;
+        try {
+            var stamp = JSON.readTree(plain);
+            if (!stamp.isObject() || stamp.size() != 7 || stamp.path("Major").asInt() != 17
+                    || !instance.equals(stamp.path("InstanceId").asString()) || !id.equals(stamp.path("ProfileId").asString())
+                    || !stamp.path("Port").isIntegralNumber() || !stamp.path("Port").canConvertToInt()) throw new IOException();
+            port = stamp.path("Port").intValue();
+            system = stamp.path("SystemIdentifier").asString();
+            byte[] secret = Base64.getDecoder().decode(stamp.path("Password").asString());
+            try { password = new String(secret, StandardCharsets.US_ASCII); }
+            finally { Arrays.fill(secret, (byte)0); }
+            if (port < 49152 || port > 65535 || !system.matches("[1-9][0-9]{0,19}")
+                    || !password.matches("[0-9a-f]{64}")) throw new IOException();
+        } finally { Arrays.fill(plain, (byte)0); }
         var admin = new PGSimpleDataSource();
         admin.setServerNames(new String[]{"127.0.0.1"});
         admin.setPortNumbers(new int[]{port});
@@ -135,16 +156,27 @@ final class ManagedWorkspaceTarget {
         } finally { admin.setPassword(null); }
     }
 
+    private static byte[] readBounded(Path path, int limit) throws IOException {
+        String key = Identity.read(path, false);
+        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(limit + 1);
+            if (bytes.length == 0 || bytes.length > limit || !key.equals(Identity.read(path, false))) throw new IOException();
+            return bytes;
+        }
+    }
+
     private static void verifyServer(Connection db, String database, int port, String system, Path directory) throws Exception {
         try (var s = db.createStatement(); var r = s.executeQuery("""
-                SELECT current_database(), inet_server_port(), system_identifier::text, current_setting('data_directory')
+                SELECT current_database(), inet_server_port(), system_identifier::text, current_setting('data_directory'),
+                       current_setting('cluster_name')
                 FROM pg_catalog.pg_control_system() WHERE current_user=session_user AND session_user='paw_admin'
                   AND inet_server_addr()='127.0.0.1' AND current_setting('listen_addresses')='127.0.0.1'
                   AND current_setting('server_version_num')::int/10000=17 AND current_setting('server_encoding')='UTF8'
                   AND current_setting('data_checksums')='on' AND current_setting('password_encryption')='scram-sha-256'
                 """)) {
             if (!r.next() || !database.equals(r.getString(1)) || port != r.getInt(2) || !system.equals(r.getString(3))
-                    || !directory.equals(Path.of(r.getString(4))) || r.next()) throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
+                    || !directory.equals(Path.of(r.getString(4))) || !("paw_" + directory.getParent().getFileName()).equals(r.getString(5))
+                    || r.next()) throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
         }
     }
 

@@ -50,6 +50,8 @@ public final class MaintenanceTarget {
                     SELECT json_build_array('object',oid,relname,relkind,relpersistence,relrowsecurity,relforcerowsecurity,relacl)::text FROM objects
                     UNION ALL SELECT json_build_array('column',attrelid,attnum,attname,atttypid,atttypmod,attnotnull,attcollation,attacl)::text
                       FROM pg_attribute WHERE attrelid IN (SELECT oid FROM objects) AND attnum>0
+                    UNION ALL SELECT json_build_array('default',adrelid,adnum,pg_get_expr(adbin,adrelid))::text
+                      FROM pg_attrdef WHERE adrelid IN (SELECT oid FROM objects)
                     UNION ALL SELECT json_build_array('constraint',conrelid,conname,convalidated,pg_get_constraintdef(oid))::text
                       FROM pg_constraint WHERE connamespace='workspace'::regnamespace
                     UNION ALL SELECT json_build_array('index',indexrelid,indisvalid,indisready,pg_get_indexdef(indexrelid))::text

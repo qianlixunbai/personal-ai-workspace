@@ -27,6 +27,7 @@ internal sealed class ManagedPostgresqlInstance : IDisposable
     private readonly SecurityIdentifier sid;
     private byte[] entropy = [], encrypted = [];
     private Process? owner;
+    private bool shutdownRequested;
     internal int Port { get; private set; }
     internal string SystemIdentifier { get; private set; } = "";
     internal string DataDirectory => Path.Combine(root, "data");
@@ -212,10 +213,12 @@ internal sealed class ManagedPostgresqlInstance : IDisposable
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
-    internal byte[] ReadPassword()
+    internal byte[] AuthorizeSetup(int childId, bool fresh)
     {
         VerifyRunning();
-        return Unprotect().Password;
+        if (!fresh) return Encoding.ASCII.GetBytes($"{Port}/{SystemIdentifier}");
+        return ProtectedData.Protect(encrypted, Encoding.ASCII.GetBytes($"PAW-PG17/FRESH/{childId}"),
+            DataProtectionScope.CurrentUser);
     }
 
     private string ConfigurationHash(bool pin)
@@ -267,8 +270,32 @@ internal sealed class ManagedPostgresqlInstance : IDisposable
         RequireListener(null);
         string postgres = Path.Combine(bin, "postgres.exe");
         using var launch = Launch("pg_ctl", "start", "-D", DataDirectory, "-p", postgres, "-l", "NUL", "-s", "-w", "-t", "30");
-        RequireExit(launch, 35000, "PG_START_FAILED");
+        try
+        {
+            RequireExit(launch, 35000, "PG_START_FAILED");
+            Claim(launch);
+        }
+        catch
+        {
+            // pg_ctl timeout does not cancel startup. Keep the launcher handle and all pins
+            // for a short reconciliation window. Never signal a partially identified PID.
+            var wait = Stopwatch.StartNew();
+            while (owner is null)
+            {
+                try { Claim(launch); }
+                catch (Exception)
+                {
+                    if (wait.Elapsed >= TimeSpan.FromSeconds(5)) throw new IOException("PG_START_UNCONFIRMED");
+                    System.Threading.Thread.Sleep(150);
+                }
+            }
+            Stop();
+            throw;
+        }
+    }
 
+    private void Claim(Process launch)
+    {
         // Windows pg_ctl starts a restricted cmd.exe which waits for postgres.exe.
         // Require this launch's descendant, not just a matching path, PID or ready port.
         using var file = OpenFile(PgFile("postmaster.pid"));
@@ -322,7 +349,7 @@ internal sealed class ManagedPostgresqlInstance : IDisposable
     internal void Stop()
     {
         if (owner is null) throw new IOException("PG_OWNER_REQUIRED");
-        try
+        if (!shutdownRequested)
         {
             // Pin the exact file read by pg_ctl until the fast shutdown request is sent.
             // Release it before waiting, so the postmaster itself can update/remove the PID.
@@ -330,20 +357,30 @@ internal sealed class ManagedPostgresqlInstance : IDisposable
             {
                 VerifyRunning(file);
                 using var stop = Launch("pg_ctl", "stop", "-D", DataDirectory, "-m", "fast", "-W", "-s");
+                shutdownRequested = true;
                 RequireExit(stop, 10000, "PG_STOP_FAILED");
             }
-            if (!owner.WaitForExit(30000) || owner.ExitCode != 0 || Exists(PgFile("postmaster.pid"))
-                || ControlIdentifier() != SystemIdentifier) throw new IOException("PG_STOP_UNCONFIRMED");
-            RequireListener(null);
         }
-        finally { owner.Dispose(); owner = null; }
+        if (!owner.WaitForExit(30000) || owner.ExitCode != 0 || Exists(PgFile("postmaster.pid"))
+            || ControlIdentifier() != SystemIdentifier) throw new IOException("PG_STOP_UNCONFIRMED");
+        RequireListener(null);
+        owner.Dispose();
+        owner = null;
+        shutdownRequested = false;
     }
 
     public void Dispose()
     {
-        try { if (owner is not null) Stop(); }
+        try
+        {
+            // Retain the verified process through final confirmation. An uncertain signal
+            // is never resent, and an unowned server is never stopped.
+            if (owner is not null) Stop();
+        }
         finally
         {
+            owner?.Dispose();
+            owner = null;
             for (int i = held.Count - 1; i >= 0; i--) held[i].Dispose();
             held.Clear();
         }

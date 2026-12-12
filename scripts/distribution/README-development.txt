@@ -6,7 +6,7 @@ DEVELOPMENT ONLY / UNSIGNED / Production GO PENDING
 2026-12-12 · B3 / C1 隔离维护（仅含 runtime/postgres/17.12 的开发包）
 普通启动方式、默认后端及上次所选工作区保持不变。仅供新建合成数据，禁止用于个人迁移。
 本机需 Microsoft Visual C++ v14 x64、Microsoft.NETCore.App 10.0.x x64。无须安装数据库服务。
-在解压目录用 PowerShell 运行下列命令，管道用于显示 Windows 图形程序的维护结果。
+请解压到当前用户私有的 NTFS 目录。可由其他账户写入的目录会被拒绝。在解压目录用 PowerShell 运行下列命令，管道用于显示维护结果。
 
   .\PersonalAiWorkspace.Desktop.exe --managed-postgresql-create | Out-String
   .\PersonalAiWorkspace.Desktop.exe --managed-postgresql-check <ProfileID> <InstanceID> | Out-String

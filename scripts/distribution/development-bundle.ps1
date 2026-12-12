@@ -20,6 +20,13 @@ function Expand-DevelopmentPostgres([string]$Archive, [string]$PostgresHome) {
     try {
         if ((Get-FileHash -InputStream $stream).Hash -ne $postgresRelease.sha256) { throw 'PostgreSQL archive SHA-256 mismatch.' }
         $stream.Position = 0
+        # Never inherit cross-account write access from a shared development worktree.
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetOwner($sid)
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+        [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($PostgresHome), $acl)
         $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
         try {
             foreach ($entry in $zip.Entries) {
@@ -116,7 +123,7 @@ function Assert-DevelopmentBundle([string]$Root) {
     }
     foreach ($item in $items) {
         $path = $item.FullName.Substring($Root.Length + 1).Replace('\', '/')
-        if ($path -match '(^|/)(data|credentials|model-state|webview2-profile|logs?|backups?|evidence|\.git|\.verification|node_modules)(/|$)|client-token|database\.dpapi|\.(db|sqlite|sqlite3|pdb|log|trx)(-|$)') { throw 'User/build state must stay outside the bundle.' }
+        if ($path -match '(^|/)(data|credentials|model-state|webview2-profile|logs?|backups?|evidence|\.git|\.verification|node_modules)(/|$)|client-token|postmaster\.pid|\.(dpapi|db|sqlite|sqlite3|pdb|log|trx)(-|$)') { throw 'User/build state must stay outside the bundle.' }
         if (-not $item.PSIsContainer -and $path -cne 'development-bundle.json' -and -not $names.Contains($path)) { throw 'Unlisted bundle content.' }
     }
     foreach ($path in @('PersonalAiWorkspace.Desktop.exe', 'PersonalAiWorkspace.Desktop.dll', 'coreclr.dll', 'PresentationFramework.dll',

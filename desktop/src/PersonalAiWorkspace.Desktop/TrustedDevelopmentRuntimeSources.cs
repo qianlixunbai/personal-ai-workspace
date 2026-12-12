@@ -88,8 +88,14 @@ internal sealed class TrustedDevelopmentRuntimeSources : IDisposable
                 // An extra DLL or extension next to the pinned files must not enter the loader search path.
                 foreach (string exe in new[] { "initdb.exe", "postgres.exe", "pg_ctl.exe", "pg_controldata.exe" })
                     if (!postgresFiles.Contains(Path.Combine(home, "bin", exe))) throw new IOException();
+                using var user = System.Security.Principal.WindowsIdentity.GetCurrent(System.Security.Principal.TokenAccessLevels.Query);
                 void VerifyTree(string directory)
                 {
+                    // File pins prevent replacement but do not stop a foreign account adding
+                    // a loader candidate. Check inherited rules in memory, never repair them.
+                    var security = new DirectoryInfo(directory).GetAccessControl();
+                    security.SetAccessRuleProtection(true, true);
+                    WindowsSecurity.WindowsProfileSecurity.ValidatePrivate(security, user.User!, directory: true);
                     foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
                     {
                         var attributes = File.GetAttributes(entry);
