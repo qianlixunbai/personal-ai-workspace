@@ -13,7 +13,7 @@ import static io.github.qianlixunbai.workspace.persistence.TrustedDatabaseConfig
 
 /** Device-local evidence independent of database.dpapi. Never part of the portable data. */
 final class ProfileDatabaseIdentity {
-    private record Target(long databaseOid, long roleOid, String systemIdentifier) {
+    private record Target(long databaseOid, long roleOid, String systemIdentifier, boolean syntheticHistory) {
         Target {
             if (databaseOid <= 0 || roleOid <= 0 || systemIdentifier == null
                     || !systemIdentifier.matches("[1-9][0-9]{0,19}")) throw new IllegalArgumentException();
@@ -68,6 +68,18 @@ final class ProfileDatabaseIdentity {
         if (!Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) sqlite(directory.resolve("history.db"), 2);
     }
 
+    boolean syntheticHistory() { return expected != null && expected.syntheticHistory; }
+
+    boolean allowsHistory(int version) {
+        if (version != 3) return !syntheticHistory();
+        // Only the fresh PG17 development fixture issues this protected binding. An old binding,
+        // a missing file, or an empty table alone says nothing about the original history.
+        return syntheticHistory() && WindowsNativeGate.maintenanceRuntime() == null
+                && Files.notExists(root.resolve("data/knowledge-answer-history"), LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(root.resolve("evidence/workspace-sqlite.dpapi"), LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(root.getParent().getParent().resolve("Recovery/synthetic-targets").resolve(root.getFileName()), LinkOption.NOFOLLOW_LINKS);
+    }
+
     // Before this contract, a completed PostgreSQL switch could leave both SQLite files behind.
     // Existing files alone cannot authorize going back to them after loss of database.dpapi.
     static void admitSqlite(Path root, String kind, LegacyConsent consent) throws IOException {
@@ -114,10 +126,12 @@ final class ProfileDatabaseIdentity {
             byte[] plain = Protection.unprotect(MaintenanceConfiguration.read(pin));
             try {
                 String[] parts = new String(plain, StandardCharsets.US_ASCII).split("/", -1);
-                if (parts.length != 6 || !"1".equals(parts[0])) throw new Failure(Reason.CONFIGURATION_UNTRUSTED);
+                boolean synthetic = parts.length == 7 && "B2-EMPTY".equals(parts[0])
+                        && parts[6].equals(Identity.read(root, true));
+                if (!synthetic && (parts.length != 6 || !"1".equals(parts[0]))) throw new Failure(Reason.CONFIGURATION_UNTRUSTED);
                 if (!root.getFileName().toString().equals(parts[1]) || !digest.equals(parts[2]))
                     throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
-                var target = new Target(Long.parseLong(parts[3]), Long.parseLong(parts[4]), parts[5]);
+                var target = new Target(Long.parseLong(parts[3]), Long.parseLong(parts[4]), parts[5], synthetic);
                 return new ProfileDatabaseIdentity(root, digest, target);
             } finally { Arrays.fill(plain, (byte) 0); }
         }
@@ -162,7 +176,7 @@ final class ProfileDatabaseIdentity {
             if (!row.next() || !database.equals(row.getString(3)) || !username.equals(row.getString(4)) || port != row.getInt(5))
                 return false;
             // OIDs can repeat in another cluster. Never downgrade if system identity is unavailable.
-            var target = new Target(row.getLong(1), row.getLong(2), row.getString(6));
+            var target = new Target(row.getLong(1), row.getLong(2), row.getString(6), syntheticHistory());
             if (row.next() || expected != null && !expected.equals(target)
                     || observed != null && !observed.equals(target)) return false;
             observed = target;

@@ -73,7 +73,7 @@ public final class RecoverySourceProducerProbe {
             sql(db,"CREATE TABLE public.finance_sentinel(value text)");sql(db,"INSERT INTO public.finance_sentinel VALUES('OUTSIDE_WORKSPACE')");
         }
         Flyway.configure().dataSource(source.dataSource()).schemas("workspace").defaultSchema("workspace").createSchemas(false)
-            .locations("classpath:db/workspace/migration").cleanDisabled(true).load().migrate();
+            .locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load().migrate();
         try(var db=source.dataSource().getConnection()){
             sql(db,"CREATE ROLE "+appRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD '"+password+"'");
             sql(db,"GRANT CONNECT ON DATABASE "+database+" TO "+appRole);sql(db,"GRANT USAGE ON SCHEMA workspace TO "+appRole);
@@ -132,7 +132,7 @@ public final class RecoverySourceProducerProbe {
                 sql(db,"CREATE TABLE public.finance_sentinel(value text)");sql(db,"INSERT INTO public.finance_sentinel VALUES('OUTSIDE_WORKSPACE')");
             }
             Flyway.configure().dataSource(source.dataSource()).schemas("workspace").defaultSchema("workspace").createSchemas(false)
-                .locations("classpath:db/workspace/migration").cleanDisabled(true).load().migrate();
+                .locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load().migrate();
             String appRole="workspace_app_"+backupId.substring(0,12),appPassword=UUID.randomUUID().toString();
             Snapshot before;
             try(var db=source.dataSource().getConnection()){

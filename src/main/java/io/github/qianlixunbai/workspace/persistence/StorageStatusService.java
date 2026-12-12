@@ -72,10 +72,10 @@ public final class StorageStatusService {
             case "SQLITE" -> TrustedDatabaseConfiguration.sqliteKind(environment);
             case "POSTGRESQL" -> switch (check.error) {
                 case "DATABASE_IDENTITY_MISMATCH" -> "IDENTITY_MISMATCH";
-                case "SCHEMA_INCOMPATIBLE" -> "SCHEMA_UNSUPPORTED";
+                case "SCHEMA_INCOMPATIBLE", "HISTORY_MIGRATION_REQUIRED" -> "SCHEMA_UNSUPPORTED";
                 case "CONFIGURATION_INCOMPLETE" -> "CONFIGURATION_MISSING";
                 case "CONFIGURATION_INVALID" -> "CONFIGURATION_INVALID";
-                case "NONE" -> TrustedDatabaseConfiguration.trusted(environment) && check.workspace.equals("V1_V2_READY")
+                case "NONE" -> TrustedDatabaseConfiguration.trusted(environment) && Set.of("V1_V2_READY","V3_READY").contains(check.workspace)
                     && check.knowledge.equals("READY") ? "POSTGRESQL" : "UNVERIFIED";
                 default -> "UNVERIFIED";
             };
@@ -83,8 +83,8 @@ public final class StorageStatusService {
         };
         String history = switch (profile) {
             case "NEW_PROFILE", "LEGACY_SQLITE" -> "LOCAL_SQLITE";
-            case "POSTGRESQL" -> io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime() == null
-                ? "MIGRATION_PENDING" : "UNAVAILABLE";
+            case "POSTGRESQL" -> check.workspace.equals("V3_READY") ? "POSTGRESQL_HISTORY"
+                : io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime() == null ? "MIGRATION_PENDING" : "UNAVAILABLE";
             default -> "NOT_CHECKED";
         };
         boolean trusted = TrustedDatabaseConfiguration.trusted(environment)
@@ -103,31 +103,34 @@ public final class StorageStatusService {
             String schema=finance?"public":"workspace";
             if(!flag(db,"SELECT to_regclass('"+schema+".flyway_schema_history') IS NOT NULL"))
                 return new Check("CONNECTED","INITIALIZATION_REQUIRED","INITIALIZATION_REQUIRED","NONE");
-            var versions=new ArrayList<String>();boolean failed=false;
-            try(var statement=db.createStatement();var rows=statement.executeQuery("SELECT version,success FROM "+schema+".flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank LIMIT 32")) {
-                while(rows.next()){versions.add(rows.getString(1));failed|=!rows.getBoolean(2);}
-            }
-            var expected=new ArrayList<String>();for(int i=1;i<=(finance?21:2);i++)expected.add(Integer.toString(i));
-            boolean workspaceV1=!finance&&versions.equals(List.of("1"));
-            if(failed||!versions.equals(expected)&&!workspaceV1)return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");
             if(finance) {
+                var versions=new ArrayList<String>();boolean failed=false;
+                try(var statement=db.createStatement();var rows=statement.executeQuery("SELECT version,success FROM public.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank LIMIT 32")) {
+                    while(rows.next()){versions.add(rows.getString(1));failed|=!rows.getBoolean(2);}
+                }
+                var expected=new ArrayList<String>();for(int i=1;i<=21;i++)expected.add(Integer.toString(i));
+                if(failed||!versions.equals(expected))return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");
                 try(var statement=db.createStatement()) {
                     statement.executeQuery("SELECT id FROM public.users LIMIT 0").close();
                     statement.executeQuery("SELECT id,user_id,currency,balance FROM public.accounts LIMIT 0").close();
                 }
                 return new Check("CONNECTED","READY","NOT_CHECKED","NONE");
             }
+            int version = WorkspaceSchema.postgresqlVersion(db);
             if (!TrustedDatabaseConfiguration.matches(environment, db))
                 return new Check("CONNECTED","NOT_CHECKED","NOT_CHECKED","DATABASE_IDENTITY_MISMATCH");
             PostgresqlWorkspace.verify(db);
-            if(workspaceV1)return new Check("CONNECTED","V1_READY","INITIALIZATION_REQUIRED","NONE");
-            if(!flag(db,"SELECT format=1 FROM workspace.knowledge_control WHERE singleton=1"))return new Check("CONNECTED","V1_V2_READY","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");
+            if (!TrustedDatabaseConfiguration.allowsHistory(environment, version))
+                return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","HISTORY_MIGRATION_REQUIRED");
+            if(version==1)return new Check("CONNECTED","V1_READY","INITIALIZATION_REQUIRED","NONE");
+            if(!flag(db,"SELECT format=1 FROM workspace.knowledge_control WHERE singleton=1"))return new Check("CONNECTED","INCOMPATIBLE","INCOMPATIBLE","SCHEMA_INCOMPATIBLE");
             try(var statement=db.createStatement()) {
                 statement.executeQuery("SELECT id,current_revision FROM workspace.knowledge_documents LIMIT 0").close();
                 statement.executeQuery("SELECT doc_id,revision,digest,representation_digest FROM workspace.knowledge_revisions LIMIT 0").close();
                 statement.executeQuery("SELECT k,v FROM workspace.knowledge_index_metadata LIMIT 0").close();
             }
-            return new Check("CONNECTED","V1_V2_READY","READY","NONE");
+            if (version == 3) WorkspaceSchema.verifyPostgresqlHistory(db);
+            return new Check("CONNECTED",version == 3 ? "V3_READY" : "V1_V2_READY","READY","NONE");
         }catch(SQLException failure) {
             String state=failure.getSQLState()==null?"":failure.getSQLState();
             if(state.startsWith("28"))return new Check("AUTHENTICATION_FAILED","NOT_CHECKED","NOT_CHECKED","AUTHENTICATION_FAILED");

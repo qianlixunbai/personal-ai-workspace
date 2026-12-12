@@ -60,9 +60,11 @@ export function StatusPanel({ bridge, status, navigate, jumpTo }: {
     : data.profileState === 'UNVERIFIED' ? attention('存储身份待核对', '请在存储设置核对数据库连接和结构。')
     : data.backend === 'SQLITE' ? unknown('当前使用 SQLite', '已确认当前存储方式，尚未验证 SQLite 的全部读写功能。')
     : data?.backend !== 'POSTGRESQL' ? attention('存储配置不受支持', '请到存储设置核对配置。')
+    : data.errorCode === 'HISTORY_MIGRATION_REQUIRED' ? attention('需要核对问答历史', '缺少问答历史来源证明，已停止启用。请保留原工作区和历史库。')
     : data.profileState !== 'POSTGRESQL'
       ? attention('PostgreSQL 需要处理', `检查码：${data.errorCode}；连接：${data.connection}。请核对配置、权限与结构。`)
-      : observed('PostgreSQL 身份已核对', data.historyState === 'MIGRATION_PENDING' ? '知识问答历史仍在本地 SQLite，尚未迁入 PostgreSQL。' : '受限会话未启用问答历史。'))
+      : observed('PostgreSQL 身份已核对', data.historyState === 'POSTGRESQL_HISTORY' ? '此合成工作区的知识问答历史保存在 PostgreSQL。'
+        : data.historyState === 'MIGRATION_PENDING' ? '知识问答历史仍在本地 SQLite，尚未迁入 PostgreSQL。' : '受限会话未启用问答历史。'))
   const modelUnavailable = unavailable(model)
   const m = model.value
   const modelSummary = modelUnavailable ?? (!connectionConfirmed ? unknown('连接待重新确认', '请先核对 Runtime 与原生认证，再只读检查模型。')

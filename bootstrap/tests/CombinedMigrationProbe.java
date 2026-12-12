@@ -52,7 +52,7 @@ public final class CombinedMigrationProbe {
             }
             stage = "SCHEMA";
             var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace")
-                    .createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+                    .createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
             require(flyway.migrate().migrationsExecuted == 2); flyway.validate();
             try (var db = owner.getConnection()) {
                 sql(db, "GRANT USAGE ON SCHEMA workspace TO cutover_app");
@@ -187,7 +187,7 @@ public final class CombinedMigrationProbe {
     }
     private static void prepareTarget(PGSimpleDataSource owner) throws Exception {
         try (var db = owner.getConnection()) { sql(db, "REVOKE ALL ON SCHEMA public FROM PUBLIC"); sql(db, "CREATE SCHEMA workspace"); sql(db, "REVOKE ALL ON SCHEMA workspace FROM PUBLIC"); }
-        var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace").createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+        var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace").createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
         require(flyway.migrate().migrationsExecuted == 2);
         try (var db = owner.getConnection()) {
             sql(db, "GRANT USAGE ON SCHEMA workspace TO cutover_app");

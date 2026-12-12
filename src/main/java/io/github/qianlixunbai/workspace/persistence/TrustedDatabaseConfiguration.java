@@ -27,7 +27,7 @@ public final class TrustedDatabaseConfiguration {
     private TrustedDatabaseConfiguration() {}
 
     public enum Reason { POSTGRESQL_NOT_CONFIGURED, CONFIGURATION_MISSING, DATABASE_IDENTITY_MISMATCH,
-        CONFIGURATION_UNTRUSTED, CREDENTIAL_UNAVAILABLE,
+        CONFIGURATION_UNTRUSTED, CREDENTIAL_UNAVAILABLE, HISTORY_MIGRATION_REQUIRED,
         CONNECTION_FAILED, AUTHENTICATION_FAILED, SCHEMA_INITIALIZATION_REQUIRED, SCHEMA_INCOMPATIBLE, ROLE_REJECTED }
     public static final class Failure extends IOException {
         private final Reason reason;
@@ -617,6 +617,16 @@ public final class TrustedDatabaseConfiguration {
         return source.identity.matches(db, values.database, values.username, values.port);
     }
 
+    static boolean allowsHistory(Environment environment, int version) {
+        var source = local(environment);
+        return source == null || source.identity == null ? version != 3 : source.identity.allowsHistory(version);
+    }
+
+    public static boolean postgresqlHistory(Environment environment) {
+        var source = local(environment);
+        return source != null && source.identity != null && source.identity.syntheticHistory();
+    }
+
     @FunctionalInterface public interface LegacyConsent { boolean confirm() throws IOException; }
 
     public static void installRuntime(ConfigurableEnvironment environment, PropertySource<?> source, LegacyConsent consent) throws IOException {
@@ -630,7 +640,7 @@ public final class TrustedDatabaseConfiguration {
             return;
         }
         try {
-            ProfileDatabaseIdentity.checkHistory(root);
+            if (!postgresqlHistory(environment)) ProfileDatabaseIdentity.checkHistory(root);
             if (local.identity == null) ProfileDatabaseIdentity.admitSqlite(root, local.sqliteKind, consent);
             else local.identity.bind();
         }
@@ -653,13 +663,14 @@ public final class TrustedDatabaseConfiguration {
             var finance = new org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(javax.sql.DataSource.class);
             var status = new StorageStatusService(environment, finance).inspect();
             if (status.profileState().equals("IDENTITY_MISMATCH")) throw new Failure(Reason.DATABASE_IDENTITY_MISMATCH);
+            if (status.errorCode().equals("HISTORY_MIGRATION_REQUIRED")) throw new Failure(Reason.HISTORY_MIGRATION_REQUIRED);
             Reason reason = switch (status.connection()) {
                 case "AUTHENTICATION_FAILED" -> Reason.AUTHENTICATION_FAILED;
                 case "CONNECTION_FAILED" -> Reason.CONNECTION_FAILED;
                 case "ROLE_REJECTED" -> Reason.ROLE_REJECTED;
                 case "CONNECTED" -> status.workspaceSchema().equals("INITIALIZATION_REQUIRED")
                     || status.knowledgeSchema().equals("INITIALIZATION_REQUIRED") ? Reason.SCHEMA_INITIALIZATION_REQUIRED
-                    : !status.workspaceSchema().equals("V1_V2_READY") || !status.knowledgeSchema().equals("READY") ? Reason.SCHEMA_INCOMPATIBLE : null;
+                    : !status.profileState().equals("POSTGRESQL") ? Reason.SCHEMA_INCOMPATIBLE : null;
                 default -> Reason.CONFIGURATION_UNTRUSTED;
             };
             if (reason != null) throw new Failure(reason);

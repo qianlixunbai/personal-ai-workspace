@@ -600,6 +600,7 @@ internal sealed class AssistantApp : Application, IAssistantController, IWorkspa
                     "DATABASE_IDENTITY_MISMATCH" => "数据库身份与此工作区的绑定不符，请核对原数据库。",
                     "CONFIGURATION_UNTRUSTED" => "工作区配置已损坏或未通过可信校验。",
                     "SCHEMA_INCOMPATIBLE" => "工作区数据库版本或结构不受支持。",
+                    "HISTORY_MIGRATION_REQUIRED" => "缺少问答历史来源证明，已停止启用。请保留原工作区和历史库。",
                     "SCHEMA_NOT_READY" => "工作区数据库结构尚未就绪。",
                     _ => "工作区未通过启动或存储校验。"
                 };

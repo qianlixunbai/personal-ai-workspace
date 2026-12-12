@@ -43,7 +43,7 @@ class WorkspacePostgresqlIntegrationTest {
         try (var db = owner.getConnection()) { verifyTarget(db, MIGRATOR); before = financeCatalog(db); }
         try (var db = app.getConnection()) { verifyTarget(db, APP); }
         var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace")
-                .createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+                .createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
         flyway.migrate(); flyway.validate();
         try (var db = owner.getConnection()) {
             sql(db, "GRANT SELECT ON workspace.storage_metadata,workspace.write_lock TO " + APP);

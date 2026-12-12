@@ -33,27 +33,37 @@ public sealed partial class RuntimeClient
         string trust=Choice("configurationTrust","TRUSTED_LOCAL","NOT_CHECKED");
         if(trust=="TRUSTED_LOCAL"&&(backend!="POSTGRESQL"||!Flag("postgresqlConfigured")))throw Invalid();
         string connection=Choice("connection","NOT_CONFIGURED","CONFIGURATION_INVALID","CONNECTED","CONNECTION_FAILED","AUTHENTICATION_FAILED","ACCESS_DENIED","ROLE_REJECTED");
-        string workspace=Choice("workspaceSchema","NOT_CHECKED","INITIALIZATION_REQUIRED","INCOMPATIBLE","ACCESS_DENIED","V1_READY","V1_V2_READY");
+        string workspace=Choice("workspaceSchema","NOT_CHECKED","INITIALIZATION_REQUIRED","INCOMPATIBLE","ACCESS_DENIED","V1_READY","V1_V2_READY","V3_READY");
         string knowledge=Choice("knowledgeSchema","NOT_CHECKED","INITIALIZATION_REQUIRED","INCOMPATIBLE","ACCESS_DENIED","READY");
         string finance=Choice("financeSchema","DISABLED","NOT_CONFIGURED","NOT_CHECKED","READY","INITIALIZATION_REQUIRED","INCOMPATIBLE","ACCESS_DENIED","CONNECTION_FAILED","AUTHENTICATION_FAILED","ROLE_REJECTED");
         string migration=Choice("migration","EXPLICIT_APPROVAL_REQUIRED"),backup=Choice("encryptedBackup","MAINTENANCE_ONLY"),restore=Choice("restore","BLOCKED_SECURITY_REQUIREMENTS");
-        string error=Choice("errorCode","NONE","CONFIGURATION_INCOMPLETE","CONFIGURATION_INVALID","CONNECTION_FAILED","AUTHENTICATION_FAILED","PERMISSION_DENIED","SCHEMA_INCOMPATIBLE","ROLE_REJECTED","DATABASE_IDENTITY_MISMATCH");
+        string error=Choice("errorCode","NONE","CONFIGURATION_INCOMPLETE","CONFIGURATION_INVALID","CONNECTION_FAILED","AUTHENTICATION_FAILED","PERMISSION_DENIED","SCHEMA_INCOMPATIBLE","ROLE_REJECTED","DATABASE_IDENTITY_MISMATCH","HISTORY_MIGRATION_REQUIRED");
         var requirements=Property(r,"securityRequirements");
         string[] expected=["WINDOWS_PROFILE_APPROVAL_REQUIRED","VOLUME_PROTECTION_REQUIRED","FINANCE_IDENTITY_CONFIRMATION_REQUIRED","CROSS_DEVICE_VERIFICATION_REQUIRED"];
         if(requirements.ValueKind!=JsonValueKind.Array||requirements.GetArrayLength()!=expected.Length)throw Invalid();
         var values=requirements.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString()!:throw Invalid()).ToArray();
-        if(!values.SequenceEqual(expected,StringComparer.Ordinal)||knowledge=="READY"&&workspace!="V1_V2_READY"||!Flag("financeEnabled")&&finance!="DISABLED")throw Invalid();
+        if (!values.SequenceEqual(expected,StringComparer.Ordinal) || knowledge == "READY" && workspace is not ("V1_V2_READY" or "V3_READY")
+            || !Flag("financeEnabled") && finance != "DISABLED") throw Invalid();
         var status = new StorageStatus(time,backend,trust,Flag("postgresqlConfigured"),connection,workspace,knowledge,Flag("financeEnabled"),finance,migration,backup,restore,values,error);
-        if (!versioned) return error == "DATABASE_IDENTITY_MISMATCH" ? throw Invalid() : status;
+        if (!versioned)
+        {
+            if (error is "DATABASE_IDENTITY_MISMATCH" or "HISTORY_MIGRATION_REQUIRED" || workspace == "V3_READY") throw Invalid();
+            return status;
+        }
         string profile = String(r,"profileState"), history = String(r,"historyState");
+        if (workspace == "V3_READY" && profile != "POSTGRESQL") throw Invalid();
+        if (error == "HISTORY_MIGRATION_REQUIRED" && (profile != "SCHEMA_UNSUPPORTED" || !status.PostgresqlConfigured || connection != "CONNECTED"
+            || workspace != "INCOMPATIBLE" || knowledge != "INCOMPATIBLE")) throw Invalid();
         bool valid = profile switch
         {
             "NEW_PROFILE" or "LEGACY_SQLITE" => backend == "SQLITE" && history == "LOCAL_SQLITE",
             "POSTGRESQL" => backend == "POSTGRESQL" && trust == "TRUSTED_LOCAL" && connection == "CONNECTED"
-                && workspace == "V1_V2_READY" && knowledge == "READY" && error == "NONE"
-                && history is "MIGRATION_PENDING" or "UNAVAILABLE",
+                && knowledge == "READY" && error == "NONE"
+                && (workspace == "V1_V2_READY" && history is ("MIGRATION_PENDING" or "UNAVAILABLE")
+                    || workspace == "V3_READY" && history == "POSTGRESQL_HISTORY"),
             "IDENTITY_MISMATCH" => backend == "POSTGRESQL" && error == "DATABASE_IDENTITY_MISMATCH" && history == "NOT_CHECKED",
-            "SCHEMA_UNSUPPORTED" => backend == "POSTGRESQL" && error == "SCHEMA_INCOMPATIBLE" && history == "NOT_CHECKED",
+            "SCHEMA_UNSUPPORTED" => backend == "POSTGRESQL" && history == "NOT_CHECKED"
+                && error is ("SCHEMA_INCOMPATIBLE" or "HISTORY_MIGRATION_REQUIRED"),
             "CONFIGURATION_MISSING" => backend == "POSTGRESQL" && error == "CONFIGURATION_INCOMPLETE" && history == "NOT_CHECKED",
             "CONFIGURATION_INVALID" => (backend == "UNSUPPORTED" || error == "CONFIGURATION_INVALID") && history == "NOT_CHECKED",
             "UNVERIFIED" => history == "NOT_CHECKED" && error != "DATABASE_IDENTITY_MISMATCH",

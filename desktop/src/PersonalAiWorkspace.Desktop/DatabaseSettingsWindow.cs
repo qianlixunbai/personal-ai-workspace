@@ -101,6 +101,7 @@ internal sealed class DatabaseSettingsWindow : Window
                 DatabaseSetupResult.AUTHENTICATION_FAILED => "数据库认证失败；请检查角色与密码。",
                 DatabaseSetupResult.SCHEMA_INITIALIZATION_REQUIRED => "数据库结构尚未准备；需要独立授权的初始化，本窗口不会执行。",
                 DatabaseSetupResult.SCHEMA_INCOMPATIBLE => "数据库结构或检查权限不符合要求；配置未保存。",
+                DatabaseSetupResult.HISTORY_MIGRATION_REQUIRED => "缺少问答历史来源证明，已停止启用。请保留原工作区和历史库。",
                 DatabaseSetupResult.ROLE_REJECTED => "应用角色权限不符合要求；请使用受限角色。",
                 DatabaseSetupResult.CREDENTIAL_UNAVAILABLE => "凭据不可用；请检查安全输入与 Windows 当前用户。",
                 DatabaseSetupResult.POSTGRESQL_NOT_CONFIGURED => "原 PostgreSQL 配置缺失，请保留本工作区并核对原有凭据。",

@@ -7,6 +7,39 @@ public final class WorkspaceSchema {
     public static final int VERSION = 3;
     private WorkspaceSchema() {}
 
+    /** Independent of SQLite user_version, storage_metadata and the backup format. */
+    static int postgresqlVersion(Connection db) throws SQLException {
+        int version = 0;
+        try (var s = db.createStatement(); var r = s.executeQuery(
+                "SELECT version,success FROM workspace.flyway_schema_history "
+                + "WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank LIMIT 4")) {
+            while (r.next()) {
+                if (!r.getBoolean(2) || ++version > 3 || !Integer.toString(version).equals(r.getString(1)))
+                    throw new SQLException();
+            }
+        }
+        if (version == 0) throw new SQLException();
+        return version;
+    }
+
+    static void verifyPostgresqlHistory(Connection db) throws SQLException {
+        execute(db, "SELECT id,question,query,profile,prompt,created,finished,status,result,error_code,error_phase "
+                + "FROM workspace.knowledge_answers LIMIT 0");
+        execute(db, "SELECT id,document_id,source_revision FROM workspace.knowledge_answer_scopes LIMIT 0");
+        try (var s = db.createStatement(); var r = s.executeQuery("""
+                SELECT current_setting('server_version_num')::int / 10000 = 17
+                  AND current_setting('server_encoding') = 'UTF8'
+                  AND has_table_privilege('workspace.knowledge_answers','INSERT')
+                  AND has_table_privilege('workspace.knowledge_answers','DELETE')
+                  AND has_table_privilege('workspace.knowledge_answer_scopes','INSERT')
+                  AND has_table_privilege('workspace.write_lock','UPDATE')
+                  AND NOT EXISTS (SELECT FROM unnest(ARRAY['status','finished','result','error_code','error_phase']) col
+                    WHERE NOT has_column_privilege('workspace.knowledge_answers',col,'UPDATE'))
+                """)) {
+            if (!r.next() || !r.getBoolean(1)) throw new SQLException();
+        }
+    }
+
     /** Called inside the existing BEGIN IMMEDIATE migration transaction, after Memory v1 initialization. */
     public static void upgrade(Connection db, long version) throws SQLException {
         if (version < 2) {

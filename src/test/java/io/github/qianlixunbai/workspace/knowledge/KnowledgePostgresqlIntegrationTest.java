@@ -32,7 +32,7 @@ class KnowledgePostgresqlIntegrationTest {
         String protectedBefore;try(var db=app.getConnection()){verifyTarget(db,APP);}
         try(var db=owner.getConnection()){verifyTarget(db,MIG);protectedBefore=protectedState(db);}
         var flyway=Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace").createSchemas(false)
-            .locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+            .locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
         var migrated=flyway.migrate();assertTrue(migrated.migrationsExecuted<=1);flyway.validate();
         try(var db=owner.getConnection()){
             assertEquals(2,count(db,"SELECT count(*) FROM workspace.flyway_schema_history WHERE success"));

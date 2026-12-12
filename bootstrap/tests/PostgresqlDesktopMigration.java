@@ -64,7 +64,7 @@ public final class PostgresqlDesktopMigration {
             }
             stage = "WORKSPACE_V1_V2";
             var flyway = Flyway.configure().dataSource(migrator).schemas("workspace").defaultSchema("workspace")
-                .createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+                .createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
             var result = flyway.migrate(); require(result.migrationsExecuted == 2); flyway.validate();
             stage = "APP_GRANTS";
             try (var db = migrator.getConnection()) {

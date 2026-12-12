@@ -218,7 +218,7 @@ public final class FinanceNextPreparation {
                 sql(db, "REVOKE ALL ON SCHEMA public FROM PUBLIC"); sql(db, "CREATE SCHEMA workspace"); sql(db, "REVOKE ALL ON SCHEMA workspace FROM PUBLIC");
             }
             var memory = Flyway.configure().dataSource(source(workspace)).schemas("workspace").defaultSchema("workspace")
-                .createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+                .createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
             require(memory.migrate().migrationsExecuted == 2); memory.validate();
             try (var db = source(workspace).getConnection()) {
                 sql(db, "GRANT USAGE ON SCHEMA workspace TO " + writer);

@@ -14,7 +14,6 @@ public class WorkspacePostgresqlConfiguration {
         var data=workspacePostgresqlDataSource(environment);
         var activation=io.github.qianlixunbai.workspace.security.WindowsNativeGate.maintenanceRuntime();
         if (activation != null) return activation.bindDataSource(data);
-        if (!TrustedDatabaseConfiguration.trusted(environment)) return data;
         // The preflight connection is not the physical connection used by a store.
         return new org.springframework.jdbc.datasource.AbstractDataSource() {
             public java.sql.Connection getConnection() throws java.sql.SQLException {
@@ -23,6 +22,10 @@ public class WorkspacePostgresqlConfiguration {
                 var db = data.getConnection();
                 try {
                     if (!TrustedDatabaseConfiguration.matches(environment, db)) throw new java.sql.SQLException("Profile binding changed");
+                    int version = WorkspaceSchema.postgresqlVersion(db);
+                    if (version < 2 || !TrustedDatabaseConfiguration.allowsHistory(environment, version))
+                        throw new java.sql.SQLException("Workspace history binding unavailable");
+                    if (version == 3) WorkspaceSchema.verifyPostgresqlHistory(db);
                     return db;
                 } catch (java.sql.SQLException | RuntimeException failure) {
                     db.close();

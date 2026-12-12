@@ -59,7 +59,8 @@ internal static class MemoryRecallIntegrationProbe
             else
             {
                 stage = "PREPARE";
-                state.GetMethod("Prepare", Methods)!.Invoke(null, [id]);
+                // The pre-creation Known Folder path may be redirected. Use the bound physical root.
+                root = (string)state.GetMethod("Prepare", Methods)!.Invoke(null, [id])!;
                 stage = "PROVISION";
                 Owner("Mmf3ProfileNative").GetMethod("Provision", Methods)!.Invoke(null, [id, jna]);
             }

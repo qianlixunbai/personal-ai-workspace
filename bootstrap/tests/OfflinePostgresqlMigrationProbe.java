@@ -66,7 +66,7 @@ public final class OfflinePostgresqlMigrationProbe {
                 sql(db, "REVOKE ALL ON SCHEMA workspace FROM PUBLIC");
             }
             var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace")
-                    .createSchemas(false).locations("classpath:db/workspace/migration").cleanDisabled(true).load();
+                    .createSchemas(false).locations("classpath:db/workspace/migration").target("2").cleanDisabled(true).load();
             check(flyway.migrate().migrationsExecuted == 2, "V1/V2 executed"); flyway.validate();
             try (var db = owner.getConnection()) {
                 sql(db, "GRANT USAGE ON SCHEMA workspace TO " + APP);

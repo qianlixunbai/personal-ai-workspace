@@ -2,6 +2,7 @@ package io.github.qianlixunbai.workspace.knowledge;
 
 import io.github.qianlixunbai.workspace.common.*;
 import io.github.qianlixunbai.workspace.model.ModelProfile;
+import io.github.qianlixunbai.workspace.persistence.PostgresqlWorkspace;
 import io.github.qianlixunbai.workspace.persistence.SqliteFileUrl;
 import io.github.qianlixunbai.workspace.task.*;
 import java.nio.channels.*;
@@ -9,9 +10,10 @@ import java.nio.file.*;
 import java.sql.*;
 import java.time.Instant;
 import java.util.*;
+import javax.sql.DataSource;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Profile-local execution history, independent of the Knowledge source backend and source backup format. */
+/** One execution history per Profile. Legacy SQLite archives retain their original format. */
 public final class KnowledgeAnswerHistory implements AutoCloseable {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     public static final int LIMIT = 1000, PAGE_SIZE = 20;
@@ -25,6 +27,7 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
           CHECK((status IN ('FAILED','CANCELLED','TIMED_OUT'))=(error_code IS NOT NULL)))
         """;
     private Connection db;
+    private DataSource postgresql;
     private static final String SCOPE_DDL="CREATE TABLE answer_scopes(id TEXT PRIMARY KEY REFERENCES answers(id),document_id TEXT NOT NULL,source_revision TEXT NOT NULL)";
     private FileChannel lockChannel;
     private FileLock processLock;
@@ -40,10 +43,35 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
         @Override public String toString() { return "KnowledgeAnswerSearchPage[redacted]"; }
     }
 
-    // Restricted data sessions must not open, create, upgrade or reconcile this independent
-    // SQLite domain. The existing data methods fail closed when no connection is held.
+    // Restricted data sessions must not open or reconcile history on either backend.
     static KnowledgeAnswerHistory unavailable() { return new KnowledgeAnswerHistory(); }
     private KnowledgeAnswerHistory() {}
+
+    KnowledgeAnswerHistory(DataSource source) {
+        postgresql = Objects.requireNonNull(source);
+        try {
+            connect();
+            transaction(this::reconcile);
+        } catch (Exception e) {
+            close();
+            if (e instanceof WorkspaceException w) throw w;
+            throw failure(ErrorCode.KNOWLEDGE_STORAGE_UNAVAILABLE);
+        }
+    }
+
+    private void connect() throws SQLException {
+        db = postgresql.getConnection();
+        PostgresqlWorkspace.verify(db);
+        // Session ownership is independent of the short write_lock transaction. A second
+        // Runtime must never mark the first Runtime's in-flight model requests interrupted.
+        if (count("SELECT pg_try_advisory_lock(170017,5)::int") != 1) throw new SQLException();
+    }
+
+    private Void reconcile() throws SQLException {
+        if (count("SELECT count(*) FROM answers") > LIMIT) throw failure(ErrorCode.KNOWLEDGE_LIMIT_EXCEEDED);
+        execute("UPDATE answers SET status='FAILED',finished=created,error_code='KNOWLEDGE_INTERRUPTED',error_phase='RESTART' WHERE status='QUEUED'");
+        return null;
+    }
 
     public KnowledgeAnswerHistory(Path data, Path token) {
         try {
@@ -87,10 +115,7 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
                 if(version==1){execute(SCOPE_DDL);execute("PRAGMA user_version=2");}
                 if(count("SELECT count(*) FROM answer_scopes s LEFT JOIN answers a ON a.id=s.id WHERE a.id IS NULL")!=0)
                     throw failure(ErrorCode.KNOWLEDGE_SCHEMA_UNSUPPORTED);
-                if (count("SELECT count(*) FROM answers") > LIMIT) throw failure(ErrorCode.KNOWLEDGE_LIMIT_EXCEEDED);
-                // Startup owns the file lock. Interrupted executions are never replayed.
-                execute("UPDATE answers SET status='FAILED',finished=created,error_code='KNOWLEDGE_INTERRUPTED',error_phase='RESTART' WHERE status='QUEUED'");
-                return null;
+                return reconcile();
             });
         } catch (Exception e) { close(); if (e instanceof WorkspaceException w) throw w; throw failure(ErrorCode.KNOWLEDGE_STORAGE_UNAVAILABLE); }
     }
@@ -100,39 +125,62 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
     public synchronized void begin(UUID id, String question, String query, ModelProfile.PublicProfile profile, String prompt, KnowledgeScope scope) {
         if (question == null || question.isBlank() || question.length() > 3000 || query == null || query.length() > 256)
             throw failure(ErrorCode.INVALID_REQUEST);
-        transaction(() -> {
+        Instant created = Instant.now();
+        write(() -> {
             if (count("SELECT count(*) FROM answers") >= LIMIT) throw failure(ErrorCode.KNOWLEDGE_LIMIT_EXCEEDED);
             execute("INSERT INTO answers VALUES(?,?,?,?,?,?,NULL,'QUEUED',NULL,NULL,NULL)", id.toString(), question, query,
-                    JSON.writeValueAsString(profile), prompt, Instant.now().toString());
+                    JSON.writeValueAsString(profile), prompt, created.toString());
             saveScope(id,scope);
             return null;
-        });
+        }, () -> entry(id).equals(new Entry(question, query, new TaskView(id, "knowledge-answer", TaskStatus.QUEUED,
+                profile, prompt, created, null, null, null), scope)));
     }
     public synchronized void finish(UUID id, TaskStatus status, Object result, ApiError error) {
         if (status == TaskStatus.QUEUED || status == TaskStatus.RUNNING || (status == TaskStatus.SUCCEEDED) != (result instanceof TaskResult.KnowledgeAnswer)
                 || (status == TaskStatus.SUCCEEDED) != (error == null)) throw failure(ErrorCode.INTERNAL_ERROR);
         String serialized = result == null ? null : JSON.writeValueAsString(result);
         if (serialized != null && serialized.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 60000) throw failure(ErrorCode.KNOWLEDGE_LIMIT_EXCEEDED);
-        transaction(() -> {
+        Instant finished = Instant.now();
+        write(() -> {
+            if (postgresql != null && result instanceof TaskResult.KnowledgeAnswer answer) checkReferences(answer, scope(id));
             try (var s = prepare("UPDATE answers SET status=?,result=?,error_code=?,error_phase=?,finished=? WHERE id=? AND status='QUEUED'",
-                    status.name(), serialized, error == null ? null : error.code().name(), error == null ? null : error.phase(), Instant.now().toString(), id.toString())) {
+                    status.name(), serialized, error == null ? null : error.code().name(), error == null ? null : error.phase(), finished.toString(), id.toString())) {
                 if (s.executeUpdate() != 1) throw failure(ErrorCode.TASK_NOT_FOUND);
             }
             return null;
+        }, () -> {
+            var task = entry(id).task();
+            return task.status() == status && finished.equals(task.finishedAt())
+                    && Objects.equals(task.result(), result) && Objects.equals(task.error(), error);
         });
     }
     public synchronized Entry get(UUID id) {
-        return read(() -> {
-            try (var s = prepare("SELECT * FROM answers WHERE id=?", id.toString()); var r = s.executeQuery()) {
-                if (!r.next()) throw failure(ErrorCode.TASK_NOT_FOUND);
-                TaskStatus status = TaskStatus.valueOf(r.getString("status"));
-                var result = r.getString("result") == null ? null : JSON.readValue(r.getString("result"), TaskResult.KnowledgeAnswer.class);
-                var error = r.getString("error_code") == null ? null : ApiError.of(ErrorCode.valueOf(r.getString("error_code")), r.getString("error_phase"));
-                var task = new TaskView(id, "knowledge-answer", status, JSON.readValue(r.getString("profile"), ModelProfile.PublicProfile.class),
-                        r.getString("prompt"), Instant.parse(r.getString("created")), r.getString("finished") == null ? null : Instant.parse(r.getString("finished")), result, error);
-                return new Entry(r.getString("question"), r.getString("query"), task,scope(id));
+        return read(() -> entry(id));
+    }
+    private Entry entry(UUID id) throws SQLException {
+        try (var s = prepare("SELECT * FROM answers WHERE id=?", id.toString()); var r = s.executeQuery()) {
+            if (!r.next()) throw failure(ErrorCode.TASK_NOT_FOUND);
+            TaskStatus status = TaskStatus.valueOf(r.getString("status"));
+            var result = r.getString("result") == null ? null : JSON.readValue(r.getString("result"), TaskResult.KnowledgeAnswer.class);
+            var error = r.getString("error_code") == null ? null : ApiError.of(ErrorCode.valueOf(r.getString("error_code")), r.getString("error_phase"));
+            var task = new TaskView(id, "knowledge-answer", status, JSON.readValue(r.getString("profile"), ModelProfile.PublicProfile.class),
+                    r.getString("prompt"), Instant.parse(r.getString("created")), r.getString("finished") == null ? null : Instant.parse(r.getString("finished")), result, error);
+            var scope = scope(id);
+            if (postgresql != null && result != null) checkReferences(result, scope);
+            return new Entry(r.getString("question"), r.getString("query"), task, scope);
+        }
+    }
+    private void checkReferences(TaskResult.KnowledgeAnswer answer, KnowledgeScope scope) throws SQLException {
+        // A deleted document is unavailable. A surviving document missing its cited revision is damaged.
+        for (var c : answer.citations()) {
+            if (scope != null && !scope.matches(c.documentId(), c.sourceRevision())) throw new SQLException();
+            try (var s = prepare("SELECT 1 FROM workspace.knowledge_documents d WHERE d.id=? AND NOT EXISTS "
+                    + "(SELECT FROM workspace.knowledge_revisions r WHERE r.doc_id=d.id AND r.revision=? AND r.type=?)",
+                    KnowledgeStore.id(c.documentId()), KnowledgeStore.version(c.sourceRevision()), c.sourceType());
+                 var r = s.executeQuery()) {
+                if (r.next()) throw new SQLException();
             }
-        });
+        }
     }
     public synchronized Page list(int page) {
         if (page < 0 || page >= LIMIT / PAGE_SIZE) throw failure(ErrorCode.INVALID_REQUEST);
@@ -149,9 +197,12 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
     }
     public synchronized void delete(UUID id) {
         transaction(() -> {
-            if (get(id).task().status() == TaskStatus.QUEUED) throw failure(ErrorCode.KNOWLEDGE_REVISION_CONFLICT);
-            execute("DELETE FROM answer_scopes WHERE id=?",id.toString());
-            execute("DELETE FROM answers WHERE id=?", id.toString()); return null;
+            if (entry(id).task().status() == TaskStatus.QUEUED) throw failure(ErrorCode.KNOWLEDGE_REVISION_CONFLICT);
+            if (postgresql == null) execute("DELETE FROM answer_scopes WHERE id=?",id.toString());
+            try (var s = prepare("DELETE FROM answers WHERE id=? AND status<>'QUEUED'", id.toString())) {
+                if (s.executeUpdate() != 1) throw failure(ErrorCode.TASK_NOT_FOUND);
+            }
+            return null;
         });
     }
     /** Bounded literal search of saved user-facing text, never prompts or serialized citation metadata. */
@@ -221,14 +272,49 @@ public final class KnowledgeAnswerHistory implements AutoCloseable {
     }
     private interface Operation<T> { T run() throws Exception; }
     private <T> T read(Operation<T> work) {
+        return postgresql == null ? run(work) : transact(false, work, null);
+    }
+    private <T> T run(Operation<T> work) {
         if (db == null) throw failure(ErrorCode.KNOWLEDGE_STORAGE_UNAVAILABLE);
         try { return work.run(); } catch (WorkspaceException e) { throw e; } catch (Exception e) { throw failure(ErrorCode.KNOWLEDGE_STORAGE_UNAVAILABLE); }
     }
     private <T> T transaction(Operation<T> work) {
-        return read(() -> { execute("BEGIN IMMEDIATE"); try { T value = work.run(); execute("COMMIT"); return value; }
-            catch (Exception e) { try { execute("ROLLBACK"); } catch (Exception ignored) { close(); } throw e; } });
+        return transact(true, work, null);
+    }
+    private void write(Operation<Void> work, Operation<Boolean> committed) {
+        transact(true, work, committed);
+    }
+    private <T> T transact(boolean write, Operation<T> work, Operation<Boolean> committed) {
+        return run(() -> {
+            if (postgresql == null) execute("BEGIN IMMEDIATE");
+            else PostgresqlWorkspace.begin(db, write);
+            T value;
+            try { value = work.run(); }
+            catch (Exception e) { rollback(); throw e; }
+            try { execute("COMMIT"); }
+            catch (SQLException uncertain) {
+                if (postgresql == null) { rollback(); throw uncertain; }
+                // Never replay a write or reconcile other tasks on reconnect. Require a newly
+                // admitted connection, exclusive session ownership and the exact task receipt.
+                close();
+                if (committed == null) throw uncertain;
+                try {
+                    connect();
+                    if (!read(committed)) throw uncertain;
+                } catch (Exception unavailable) {
+                    close();
+                    throw uncertain;
+                }
+            }
+            return value;
+        });
+    }
+    private void rollback() {
+        try { execute("ROLLBACK"); } catch (Exception ignored) { close(); }
     }
     private PreparedStatement prepare(String sql, Object... args) throws SQLException {
+        if (postgresql != null) sql = sql.replace("answer_scopes","workspace.knowledge_answer_scopes")
+                .replace("answers","workspace.knowledge_answers");
         var s = db.prepareStatement(sql); for (int i = 0; i < args.length; i++) s.setObject(i + 1, args[i]); return s;
     }
     private void execute(String sql, Object... args) throws SQLException { try (var s = prepare(sql, args)) { s.execute(); } }

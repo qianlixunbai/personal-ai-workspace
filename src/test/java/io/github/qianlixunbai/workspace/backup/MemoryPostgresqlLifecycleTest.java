@@ -6,6 +6,10 @@ import io.github.qianlixunbai.workspace.conversation.ConversationLimits;
 import io.github.qianlixunbai.workspace.conversation.Conversation;
 import io.github.qianlixunbai.workspace.conversation.ConversationSearch;
 import io.github.qianlixunbai.workspace.memory.*;
+import io.github.qianlixunbai.workspace.knowledge.*;
+import io.github.qianlixunbai.workspace.persistence.SyntheticHistoryProfile;
+import io.github.qianlixunbai.workspace.task.*;
+import io.github.qianlixunbai.workspace.TestSettings;
 import io.github.qianlixunbai.workspace.security.WindowsNativeGate;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -52,6 +56,7 @@ class MemoryPostgresqlLifecycleTest {
         var admin = dataSource(port, "postgres", "memory_fixture_admin", config.path("adminPassword").asString());
         String appPassword = UUID.randomUUID().toString() + UUID.randomUUID();
         try (var db = admin.getConnection()) {
+            assertEquals(17, db.getMetaData().getDatabaseMajorVersion());
             assertEquals(root.resolve("pgdata").toString().replace('\\', '/'), text(db, "SHOW data_directory").replace('\\', '/'));
             assertEquals(config.path("systemId").asString(), text(db, "SELECT system_identifier::text FROM pg_control_system()"));
             assertEquals(port, number(db, "SELECT inet_server_port()"));
@@ -69,8 +74,10 @@ class MemoryPostgresqlLifecycleTest {
             sql(db, "CREATE TABLE public.fixture_sentinel(value text)");
             sql(db, "INSERT INTO public.fixture_sentinel VALUES('UNCHANGED_SYNTHETIC')");
         }
-        Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace").createSchemas(false)
-                .locations("classpath:db/workspace/migration").cleanDisabled(true).load().migrate();
+        var flyway = Flyway.configure().dataSource(owner).schemas("workspace").defaultSchema("workspace").createSchemas(false)
+                .locations("classpath:db/workspace/migration").target("3").cleanDisabled(true).load();
+        assertEquals(3, flyway.migrate().migrationsExecuted);
+        flyway.validate();
         try (var db = owner.getConnection()) {
             sql(db, "GRANT USAGE ON SCHEMA workspace TO " + APP);
             sql(db, "GRANT SELECT ON workspace.storage_metadata,workspace.write_lock TO " + APP);
@@ -79,6 +86,9 @@ class MemoryPostgresqlLifecycleTest {
             sql(db, "GRANT SELECT,UPDATE ON workspace.knowledge_control TO " + APP);
             sql(db, "GRANT SELECT,INSERT,UPDATE,DELETE ON workspace.knowledge_documents,workspace.knowledge_revisions,workspace.knowledge_jobs,workspace.knowledge_deletes,workspace.knowledge_index_metadata,workspace.knowledge_chunks TO " + APP);
             sql(db, "GRANT SELECT,INSERT ON workspace.knowledge_sqlite_import TO " + APP);
+            sql(db, "GRANT SELECT ON workspace.flyway_schema_history TO " + APP);
+            sql(db, "GRANT SELECT,INSERT,DELETE,UPDATE(status,result,finished,error_code,error_phase) ON workspace.knowledge_answers TO " + APP);
+            sql(db, "GRANT SELECT,INSERT ON workspace.knowledge_answer_scopes TO " + APP);
             sql(db, "REVOKE ALL ON FUNCTION workspace.reject_immutable_update() FROM PUBLIC");
         }
         try (var db = app.getConnection()) {
@@ -87,6 +97,8 @@ class MemoryPostgresqlLifecycleTest {
             assertThrows(SQLException.class, () -> sql(db, "INSERT INTO public.fixture_sentinel VALUES('DENIED')"));
         }
 
+        SyntheticHistoryProfile.bindEmpty(app, config.path("systemId").asString());
+        verifyKnowledgeScope(app);
         UUID retained, conversation, turn;
         List<String> beforeReopen;
         try (var pg = new MemoryStore(app, temporary.resolve("pg"));
@@ -136,7 +148,6 @@ class MemoryPostgresqlLifecycleTest {
             boundedRanking(owner, reopened);
         }
         verifyConversationSearch(app);
-        verifyKnowledgeScope(app);
         try (var db = owner.getConnection()) { assertEquals("UNCHANGED_SYNTHETIC", text(db, "SELECT value FROM public.fixture_sentinel")); }
         write(root.resolve("memory-postgresql-evidence.json"), JsonMapper.builder().build().writeValueAsBytes(Map.of(
                 "status", "POSTGRESQL_MEMORY_LIFECYCLE_VERIFIED", "sqliteRankingParity", true,
@@ -144,12 +155,14 @@ class MemoryPostgresqlLifecycleTest {
                 "readOnlyRepeatableSnapshot", true, "boundedRanking", true, "postgresqlConversationSearch", true, "postgresqlKnowledgeScope", true, "realModelCalled", false)));
     }
     private void verifyKnowledgeScope(PGSimpleDataSource app)throws Exception {
-        var data=temporary.resolve("pk");var token=temporary.resolve("credentials/client-token");
-        String id;
-        try(var store=new io.github.qianlixunbai.workspace.knowledge.KnowledgeStore(app,data,token);
-            var ingestion=new io.github.qianlixunbai.workspace.knowledge.KnowledgeIngestion(store);
-            var index=new io.github.qianlixunbai.workspace.knowledge.KnowledgeLexicalIndex(store)) {
-            id=null;
+        String id=null;
+        UUID done=UUID.randomUUID(),pending=UUID.randomUUID();
+        var profile=TestSettings.ask().publicInfo();
+        KnowledgeAnswerHistory.Entry saved;
+        try(var context=SyntheticHistoryProfile.open()) {
+            var store=context.getBean(KnowledgeStore.class);
+            var ingestion=context.getBean(KnowledgeIngestion.class);
+            var index=context.getBean(KnowledgeLexicalIndex.class);
             for(int i=0;i<13;i++){
                 byte[] bytes=(i==12?"background ".repeat(55)+"budget chosen":"budget unrelated "+i).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 var job=ingestion.upload(UUID.randomUUID().toString(),null,null,i==12?"selected.txt":"budget-"+i+".txt",bytes.length,new java.io.ByteArrayInputStream(bytes));
@@ -165,9 +178,52 @@ class MemoryPostgresqlLifecycleTest {
             assertTrue(index.search("budget",10).hits().stream().noneMatch(h->h.documentId().equals(scope.documentId())));
             var hits=index.search("budget",10,scope).hits();assertEquals(1,hits.size());assertEquals(id,hits.getFirst().documentId());
             assertTrue(index.search("unrelated",10,scope).hits().isEmpty());
+            var citation=new KnowledgeEvidenceAdmission(store,index).capture("budget",scope).items().getFirst().citation();
+            var answer=new TaskResult.KnowledgeAnswer("合成答案😀%_",List.of(citation));
+            var history=context.getBean(KnowledgeAnswerHistory.class);
+            history.begin(done,"  原问题😀","budget",profile,"knowledge-answer-v3",scope);
+            try(var db=app.getConnection()) {
+                assertEquals(1,number(db,"SELECT count(*) FROM knowledge_answers JOIN knowledge_answer_scopes USING(id) WHERE status='QUEUED'"));
+                assertEquals(0,number(db,"SELECT pg_try_advisory_lock(170017,5)::int"));
+            }
+            history.finish(done,TaskStatus.SUCCEEDED,answer,null);
+            saved=history.get(done);
+            assertEquals(scope,saved.scope());assertEquals(answer,saved.task().result());
+            history.begin(pending,"待处理","budget",profile,"knowledge-answer-v3");
+            code(ErrorCode.KNOWLEDGE_REVISION_CONFLICT,()->history.delete(pending));
             store.lifecycle(id,store.get(id).metadataVersion(),"ARCHIVED");
             assertEquals(ErrorCode.KNOWLEDGE_REVISION_CONFLICT,assertThrows(WorkspaceException.class,()->index.search("budget",10,scope)).error().code());
         }
+        try(var context=SyntheticHistoryProfile.open();var db=app.getConnection()) {
+            var history=context.getBean(KnowledgeAnswerHistory.class);
+            assertEquals(saved,history.get(done));
+            var interrupted=history.get(pending).task();
+            assertEquals(TaskStatus.FAILED,interrupted.status());
+            assertEquals(ApiError.of(ErrorCode.KNOWLEDGE_INTERRUPTED,"RESTART"),interrupted.error());
+            var cancelled=ApiError.of(ErrorCode.TASK_CANCELLED,"CANCELLATION");
+            code(ErrorCode.TASK_NOT_FOUND,()->history.finish(done,TaskStatus.CANCELLED,null,cancelled));
+            var store=context.getBean(KnowledgeStore.class);
+            assertTrue(store.preview(id,"1",0).text().contains("budget"));
+            store.delete(id,store.get(id).metadataVersion());
+            assertEquals(saved,history.get(done));
+            assertEquals(1,history.search("😀%_",0).results().total());
+            assertEquals(0,history.search("selected.txt",0).results().total());
+            // Equal timestamps exercise the ID tie-breaker at page boundaries and at capacity.
+            sql(db,"INSERT INTO knowledge_answers SELECT md5(i::text)::uuid::text,'合成','budget',profile,prompt,created,finished,status,result,error_code,error_phase "
+                    +"FROM knowledge_answers CROSS JOIN generate_series(1,998) i WHERE status='FAILED'");
+            assertEquals(1000,history.list(0).total());
+            assertEquals(history.list(1),history.search("budget",1).results());
+            assertTrue(Collections.disjoint(history.list(0).items(),history.list(1).items()));
+            UUID next=UUID.randomUUID();
+            code(ErrorCode.KNOWLEDGE_LIMIT_EXCEEDED,()->history.begin(next,"容量","budget",profile,"knowledge-answer-v3"));
+            history.delete(done);
+            assertEquals(0,number(db,"SELECT count(*) FROM knowledge_answer_scopes"));
+            history.begin(next,"容量","budget",profile,"knowledge-answer-v3");
+            history.finish(next,TaskStatus.CANCELLED,null,cancelled);
+            assertEquals(cancelled,history.get(next).task().error());
+        }
+        assertTrue(Files.notExists(WindowsNativeGate.profileRoot().resolve("data/knowledge-answer-history"),LinkOption.NOFOLLOW_LINKS));
+        System.out.println("POSTGRESQL_V3_NATIVE_HISTORY_REOPEN_SCOPE_PAGING_CAPACITY_DELETE_PASS");
         System.out.println("POSTGRESQL_KNOWLEDGE_SCOPE_BEFORE_TOP_K_NO_FALLBACK_PASS");
     }
     private void verifyConversationSearch(PGSimpleDataSource app) {
