@@ -15,10 +15,10 @@ public sealed partial class RuntimeClient
         if(!file.CanRead||!file.CanSeek||file.Length<=0)throw new DesktopException(DesktopError.KnowledgeFileUnavailable);
         if(file.Length>MaximumKnowledgeBackupBytes)throw new DesktopException(DesktopError.KnowledgeBackupTooLarge);
         if(target is not null&&(!Path.IsPathFullyQualified(target)||target.Length>8192||target.Contains('\0')))throw new DesktopException(DesktopError.KnowledgeRestoreFailed);
-        file.Position=0;using var request=KnowledgeRequest(HttpMethod.Post,target is null?"/backup/validate":"/backup/restore");
+        file.Position=0;using var request=KnowledgeRequest(HttpMethod.Post,target is null?"/backup/validate":"/backup/restore", out var ownership);
         request.Content=new StreamContent(new BorrowedStream(file),65536);request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/octet-stream");
         if(target is not null)request.Headers.Add("X-Knowledge-Restore-Target",KEncode(target));
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromHours(2));
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token, ownership);deadline.CancelAfter(TimeSpan.FromHours(2));
         try{using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);using var body=await KnowledgeSmallResponse(response,deadline.Token);return KBackupMetadata(body.RootElement);}
         catch(HttpRequestException){throw new DesktopException(target is null?DesktopError.RuntimeUnavailable:DesktopError.OutcomeUnknown);}
         catch(IOException){throw new DesktopException(target is null?DesktopError.KnowledgeFileUnavailable:DesktopError.OutcomeUnknown);}
@@ -26,7 +26,7 @@ public sealed partial class RuntimeClient
     }
     public async Task DownloadKnowledgeBackupAsync(Stream output,CancellationToken token)
     {
-        using var request=KnowledgeRequest(HttpMethod.Get,"/backup");using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromHours(2));
+        using var request=KnowledgeRequest(HttpMethod.Get,"/backup", out var ownership);using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token, ownership);deadline.CancelAfter(TimeSpan.FromHours(2));
         try{
             using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
             if(response.StatusCode!=HttpStatusCode.OK){using var body=await KnowledgeSmallResponse(response,deadline.Token);throw Invalid();}

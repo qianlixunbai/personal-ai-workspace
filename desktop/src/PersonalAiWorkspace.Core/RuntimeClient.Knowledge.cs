@@ -100,12 +100,12 @@ public sealed partial class RuntimeClient
         KId(requestId);KFilename(filename);if(documentId is not null){KId(documentId);KVersion(expectedVersion!);}else if(expectedVersion is not null)throw Invalid();
         if(!source.CanRead||!source.CanSeek||source.Length<=0)throw new DesktopException(DesktopError.KnowledgeInvalidSource);
         if(source.Length>MaximumKnowledgeSourceBytes)throw new DesktopException(DesktopError.KnowledgeSourceTooLarge);
-        source.Position=0;using var request=KnowledgeRequest(HttpMethod.Post,"/imports");
+        source.Position=0;using var request=KnowledgeRequest(HttpMethod.Post,"/imports", out var ownership);
         request.Headers.Add("X-Knowledge-Request",requestId);request.Headers.Add("X-Knowledge-Size",source.Length.ToString(CultureInfo.InvariantCulture));
         request.Headers.Add("X-Knowledge-Filename",KEncode(filename));
         if(documentId is not null){request.Headers.Add("X-Knowledge-Document",documentId);request.Headers.Add("X-Knowledge-Version",expectedVersion);}
         request.Content=new StreamContent(new BorrowedStream(source),65536);request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/octet-stream");
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token, ownership);deadline.CancelAfter(TimeSpan.FromMinutes(2));
         try {
             using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);using var body=await KnowledgeSmallResponse(response,deadline.Token);
             var result=KJob(body.RootElement);if(result.RequestId!=requestId||documentId is not null&&result.DocumentId!=documentId)throw Invalid();return result;
@@ -115,11 +115,8 @@ public sealed partial class RuntimeClient
     }
     private Task<JsonDocument> KnowledgeJson(HttpMethod method,string suffix,object? payload,CancellationToken token)=>SendAsync(method,"/api/v1/knowledge"+suffix,
         payload is null?null:JsonSerializer.SerializeToUtf8Bytes(payload),true,HttpStatusCode.OK,token,endpointErrorMap:KnowledgeError);
-    private HttpRequestMessage KnowledgeRequest(HttpMethod method,string suffix)
-    {
-        var secret=credential();if(secret is null)throw new DesktopException(DesktopError.CredentialMissing);if(!CredentialFormat.Valid(secret))throw new DesktopException(DesktopError.CredentialInvalid);
-        var request=new HttpRequestMessage(method,"/api/v1/knowledge"+suffix);request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",secret);return request;
-    }
+    private HttpRequestMessage KnowledgeRequest(HttpMethod method,string suffix, out CancellationToken ownership)
+        => CreateRequest(method, "/api/v1/knowledge" + suffix, authenticate: true, out ownership);
     private static async Task<JsonDocument> KnowledgeSmallResponse(HttpResponseMessage response,CancellationToken token)
     {
         if(response.StatusCode==HttpStatusCode.Unauthorized)throw new DesktopException(DesktopError.Unauthorized);

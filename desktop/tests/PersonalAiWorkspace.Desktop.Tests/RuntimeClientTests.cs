@@ -36,13 +36,40 @@ public sealed class RuntimeClientTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => send(request, token);
     }
-
-
-
-
-
-
-
+#if MMF3_PROFILE_ACCEPTANCE && DEBUG
+    [Fact]
+    public async Task StreamedRequestsStayWithTheirOwnedGeneration()
+    {
+        int sends = 0;
+        Action? replace = null;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new RuntimeClient(new Handler(async (request, token) =>
+        {
+            sends++;
+            Assert.Equal(19121, request.RequestUri!.Port);
+            Assert.Equal(Token, request.Headers.Authorization?.Parameter);
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException();
+        }), () => { replace?.Invoke(); return Token; });
+        client.UseOwnedDevelopmentEndpoint();
+        client.BindOwnedDevelopmentEndpoint(19121);
+        using var file = new MemoryStream([1]);
+        // Rebinding even the same port during credential lookup invalidates the request.
+        replace = () => client.BindOwnedDevelopmentEndpoint(19121);
+        var stale = await Assert.ThrowsAsync<DesktopException>(() => client.ValidateKnowledgeBackupAsync(file, default));
+        Assert.Equal(DesktopError.RuntimeUnavailable, stale.Error);
+        Assert.Equal(0, sends);
+        replace = null;
+        var restore = client.RestoreWorkspaceBackupAsync(file, Path.GetTempPath(), default);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        client.ClearOwnedDevelopmentEndpoint();
+        var interrupted = await Assert.ThrowsAsync<DesktopException>(() => restore.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(DesktopError.OutcomeUnknown, interrupted.Error);
+        Assert.Equal(1, sends);
+        Assert.True(file.CanRead);
+    }
+#endif
 
     [Fact]
     public async Task HealthDoesNotUseCredentialAndReadinessProvesAuthWhenProviderOffline()

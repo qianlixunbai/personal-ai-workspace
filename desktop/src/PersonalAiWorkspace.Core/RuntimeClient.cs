@@ -12,16 +12,26 @@ public sealed partial class RuntimeClient : IDisposable
     private const int MaximumResponse = 1024 * 1024;
 #if MMF3_PROFILE_ACCEPTANCE && DEBUG
     private bool ownedEndpointRequired;
-    private sealed record DevelopmentEndpoint(Uri Address, bool StorageCredential);
+    private sealed record DevelopmentEndpoint(Uri Address, bool StorageCredential, CancellationTokenSource Lifetime)
+    {
+        internal CancellationToken Token { get; } = Lifetime.Token;
+    }
     private DevelopmentEndpoint? ownedEndpoint;
     internal Uri? OwnedDevelopmentEndpoint => Volatile.Read(ref ownedEndpoint)?.Address;
-    internal void UseOwnedDevelopmentEndpoint() { ownedEndpointRequired = true; Volatile.Write(ref ownedEndpoint, null); }
+    internal void UseOwnedDevelopmentEndpoint() { ownedEndpointRequired = true; ClearOwnedDevelopmentEndpoint(); }
     internal void BindOwnedDevelopmentEndpoint(int port, bool storageCredential = false)
     {
         if (!ownedEndpointRequired || port is < 1 or > 65535 or 18765) throw new InvalidOperationException();
-        Volatile.Write(ref ownedEndpoint, new DevelopmentEndpoint(new Uri("http://127.0.0.1:" + port), storageCredential));
+        ReplaceEndpoint(new DevelopmentEndpoint(new Uri("http://127.0.0.1:" + port), storageCredential, new()));
     }
-    internal void ClearOwnedDevelopmentEndpoint() => Volatile.Write(ref ownedEndpoint, null);
+    internal void ClearOwnedDevelopmentEndpoint() => ReplaceEndpoint(null);
+    private void ReplaceEndpoint(DevelopmentEndpoint? next)
+    {
+        var previous = Interlocked.Exchange(ref ownedEndpoint, next);
+        if (previous is null) return;
+        using var lifetime = previous.Lifetime;
+        lifetime.Cancel(); // Also interrupt reads after ResponseHeadersRead completed.
+    }
 #endif
 
     public RuntimeClient(Func<string?> credential) : this(new HttpClientHandler
@@ -121,32 +131,41 @@ public sealed partial class RuntimeClient : IDisposable
         return ParseTask(body.RootElement, id, capability, promptVersion);
     }
 
-    private async Task<JsonDocument> SendAsync(HttpMethod method, string path, byte[]? payload, bool authenticate,
-        HttpStatusCode expected, CancellationToken cancellationToken, Action<HttpResponseMessage, JsonDocument>? validate = null,
-        Func<JsonElement, DesktopError>? errorMap = null,
-        Func<HttpStatusCode, JsonElement, DesktopError>? endpointErrorMap = null, int maximumResponse = MaximumResponse, TimeSpan? requestTimeout = null)
+    private HttpRequestMessage CreateRequest(HttpMethod method, string path, bool authenticate, out CancellationToken ownership)
     {
+        ownership = default;
 #if MMF3_PROFILE_ACCEPTANCE && DEBUG
         var generation = Volatile.Read(ref ownedEndpoint);
         if (ownedEndpointRequired && generation is null) throw new DesktopException(DesktopError.RuntimeUnavailable);
-        using var request = new HttpRequestMessage(method, generation is null ? new Uri(path, UriKind.Relative) : new Uri(generation.Address, path));
+        ownership = generation?.Token ?? default;
+        Uri address = generation is null ? new Uri(path, UriKind.Relative) : new Uri(generation.Address, path);
 #else
-        using var request = new HttpRequestMessage(method, path);
+        Uri address = new(path, UriKind.Relative);
 #endif
-        // Actuator defaults to a vendor media type unless the client negotiates JSON.
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        string? token = null;
         if (authenticate)
         {
-            var token = credential();
-            if (token is null) throw new DesktopException(DesktopError.CredentialMissing);
+            token = credential() ?? throw new DesktopException(DesktopError.CredentialMissing);
             if (!CredentialFormat.Valid(token)) throw new DesktopException(DesktopError.CredentialInvalid);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 #if MMF3_PROFILE_ACCEPTANCE && DEBUG
         // A credential from a replacement child cannot be sent to the preceding child's port.
         if (ownedEndpointRequired && !ReferenceEquals(generation, Volatile.Read(ref ownedEndpoint)))
             throw new DesktopException(DesktopError.RuntimeUnavailable);
 #endif
+        var request = new HttpRequestMessage(method, address);
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
+    private async Task<JsonDocument> SendAsync(HttpMethod method, string path, byte[]? payload, bool authenticate,
+        HttpStatusCode expected, CancellationToken cancellationToken, Action<HttpResponseMessage, JsonDocument>? validate = null,
+        Func<JsonElement, DesktopError>? errorMap = null,
+        Func<HttpStatusCode, JsonElement, DesktopError>? endpointErrorMap = null, int maximumResponse = MaximumResponse, TimeSpan? requestTimeout = null)
+    {
+        using var request = CreateRequest(method, path, authenticate, out var ownership);
+        // Actuator defaults to a vendor media type unless the client negotiates JSON.
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (payload is not null)
         {
             request.Content = new ByteArrayContent(payload);
@@ -156,7 +175,7 @@ public sealed partial class RuntimeClient : IDisposable
         try
         {
             // A linked deadline also bounds streamed body reads, not just response headers.
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ownership);
             deadline.CancelAfter(requestTimeout ?? TimeSpan.FromSeconds(8));
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             readObservation &= response.StatusCode == expected; // An observed rejection must still fail closed if its body breaks.
@@ -303,5 +322,11 @@ public sealed partial class RuntimeClient : IDisposable
         else if (element.ValueKind == JsonValueKind.Array)
             foreach (var child in element.EnumerateArray()) RejectDuplicates(child);
     }
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+#if MMF3_PROFILE_ACCEPTANCE && DEBUG
+        ClearOwnedDevelopmentEndpoint();
+#endif
+        http.Dispose();
+    }
 }

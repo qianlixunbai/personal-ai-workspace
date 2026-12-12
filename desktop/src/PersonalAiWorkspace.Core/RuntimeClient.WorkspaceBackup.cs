@@ -28,27 +28,27 @@ public sealed partial class RuntimeClient
         if (target is not null && (!Path.IsPathFullyQualified(target) || target.Length > 8192 || target.Contains('\0')))
             throw new DesktopException(DesktopError.WorkspaceRestoreFailed);
         file.Position = 0;
-        using var request = WorkspaceRequest(HttpMethod.Post, target is null ? "/validate" : "/restore");
+        using var request = WorkspaceRequest(HttpMethod.Post, target is null ? "/validate" : "/restore", out var ownership);
         // Keep the same read-only handle across preview/restore. Request disposal must not release it.
         request.Content = new StreamContent(new BorrowedStream(file), 65536);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         if (target is not null) request.Headers.Add("X-Workspace-Restore-Target",
             Convert.ToBase64String(new UTF8Encoding(false, true).GetBytes(target)).TrimEnd('=').Replace('+','-').Replace('/','_'));
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromHours(2));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, ownership); deadline.CancelAfter(TimeSpan.FromHours(2));
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             using var body = await WorkspaceSmallResponse(response, deadline.Token);
             return ParseWorkspaceMetadata(body.RootElement);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new DesktopException(DesktopError.ClientTimeout); }
-        catch (HttpRequestException) { throw new DesktopException(DesktopError.RuntimeUnavailable); }
-        catch (IOException) { throw new DesktopException(DesktopError.WorkspaceBackupFileUnavailable); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new DesktopException(target is not null ? DesktopError.OutcomeUnknown : DesktopError.ClientTimeout); }
+        catch (HttpRequestException) { throw new DesktopException(target is not null ? DesktopError.OutcomeUnknown : DesktopError.RuntimeUnavailable); }
+        catch (IOException) { throw new DesktopException(target is not null ? DesktopError.OutcomeUnknown : DesktopError.WorkspaceBackupFileUnavailable); }
     }
     public async Task DownloadWorkspaceBackupAsync(Stream output, CancellationToken token)
     {
-        using var request = WorkspaceRequest(HttpMethod.Get, "");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromHours(2));
+        using var request = WorkspaceRequest(HttpMethod.Get, "", out var ownership);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, ownership); deadline.CancelAfter(TimeSpan.FromHours(2));
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -67,13 +67,9 @@ public sealed partial class RuntimeClient
         catch (HttpRequestException) { throw new DesktopException(DesktopError.RuntimeUnavailable); }
         catch (IOException) { throw new DesktopException(DesktopError.WorkspaceBackupFileUnavailable); }
     }
-    private HttpRequestMessage WorkspaceRequest(HttpMethod method, string suffix)
+    private HttpRequestMessage WorkspaceRequest(HttpMethod method, string suffix, out CancellationToken ownership)
     {
-        string? secret = credential();
-        if (secret is null) throw new DesktopException(DesktopError.CredentialMissing);
-        if (!CredentialFormat.Valid(secret)) throw new DesktopException(DesktopError.CredentialInvalid);
-        var request = new HttpRequestMessage(method, "/api/v1/workspace/backup" + suffix);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        var request = CreateRequest(method, "/api/v1/workspace/backup" + suffix, authenticate: true, out ownership);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json")); return request;
     }
     private static async Task<JsonDocument> WorkspaceSmallResponse(HttpResponseMessage response, CancellationToken token)
