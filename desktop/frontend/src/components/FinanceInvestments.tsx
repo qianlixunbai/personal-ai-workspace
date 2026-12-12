@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -64,7 +65,7 @@ export function FinanceInvestments({ bridge, enabled, openSettings, openHistory,
 
   return <section className="finance-page" aria-label="Finance 只读投资持仓" aria-busy={working}>
     <section className="card">
-      <div className="card-heading"><h2>投资持仓</h2><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh({ ...query, cursor: '' }, selected, []) }}>刷新持仓</button></div>
+      <FinanceHeading title="投资持仓" openSettings={openSettings} refreshLabel="刷新持仓" disabled={!enabled || working} refresh={() => { void refresh({ ...query, cursor: '' }, selected, []) }} />
       <p role="status">{working ? '正在验证身份并读取持仓…' : overview ? `${states[overview.state]}${overview.username ? ` · ${overview.username}` : ''}` : '等待持仓读取。'}</p>
       <p className="hint">仅包含交易驱动持仓（TRANSACTION_DRIVEN），全部状态也不包含 LEGACY 资产。账务事实、人工参考与缓存市场参考估值分别展示。刷新只重读缓存。</p>
       <p className="hint">当前筛选：{query.status} · 账户 {query.accountId || '全部'} · Instrument {query.instrumentId || '全部'}</p>
@@ -72,11 +73,10 @@ export function FinanceInvestments({ bridge, enabled, openSettings, openHistory,
         <label>持仓状态<select aria-label="持仓状态" value={query.status} disabled={!enabled || working} onChange={e => filter({ ...query, status: e.target.value as FinancePositionQuery['status'] })}><option value="OPEN">持有 · OPEN</option><option value="CLOSED">已平仓 · CLOSED</option><option value="ALL">全部状态 · ALL</option></select></label>
         <label>账户 ID<input aria-label="持仓账户 ID" inputMode="numeric" maxLength={19} value={account} disabled={!enabled || working} onChange={e => setAccount(e.target.value)} /></label>
         <label>Instrument ID<input aria-label="持仓 Instrument ID" inputMode="numeric" maxLength={19} value={instrument} disabled={!enabled || working} onChange={e => setInstrument(e.target.value)} /></label>
-        <button className="secondary" disabled={!enabled || working} onClick={() => filter({ ...query, accountId: account, instrumentId: instrument })}>应用持仓筛选</button>
+        <button className="primary" disabled={!enabled || working} onClick={() => filter({ ...query, accountId: account, instrumentId: instrument })}>应用持仓筛选</button>
         <label>每页<select aria-label="每页持仓数" value={query.size} disabled={!enabled || working} onChange={e => filter({ ...query, size: Number(e.target.value) })}><option value={2}>2 条</option><option value={10}>10 条</option><option value={20}>20 条</option></select></label>
         <button className="secondary" disabled={!enabled || working} onClick={() => { setAccount(''); setInstrument(''); filter(initial) }}>清除持仓筛选</button>
       </div>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><div className="finance-toolbar"><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button><button disabled={!enabled || working} onClick={() => { void refresh({ ...query, cursor: '' }, null, []) }}>返回持仓首页</button></div></div>}
     <FinanceDataContext context={overview?.dataContext} />
@@ -116,7 +116,7 @@ export function FinanceInvestments({ bridge, enabled, openSettings, openHistory,
 }
 
 function CachedReference({ value: r }: { value: PositionCachedReference }) {
-  return <section aria-label="持仓缓存市场参考估值"><h3>缓存市场参考估值 · {freshness[r.freshness]}</h3><dl className="finance-summary">
+  return <section className="finance-reference" aria-label="持仓缓存市场参考估值"><h3>缓存市场参考估值 · {freshness[r.freshness]}</h3><dl className="finance-summary">
     <div><dt>行情单价 / 币种</dt><dd className="finance-amount">{amount(r.quotePrice, r.quoteCurrency ?? '')}</dd></div>
     <div><dt>行情来源 / 报价时间 / 获取时间（UTC）</dt><dd>{quoteSource(r.quoteProvider)} / {r.quoteTime ?? '未提供'} / {r.quoteFetchedAt ?? '未提供'}</dd></div>
     <div><dt>参考汇率</dt><dd>{r.fxRate === null ? '未知 / 未提供' : `1 ${r.fxBaseCurrency} = ${r.fxRate} ${r.fxQuoteCurrency}`}</dd></div>

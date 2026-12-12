@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceMarketStatus } from '../bridge/financeMarketData'
 import type { FinancePositionDetail } from '../bridge/financeInvestments'
+import { Icon } from './Icon'
 
 const results: Record<string, string> = {
   IDLE: '已读取本地配置；本次没有请求服务商。', SAVED: 'Key 已安全保存；请主动刷新以验证实际数据访问权限。',
@@ -38,8 +39,11 @@ export function FinanceMarketData({ bridge, enabled, position }: { bridge: Works
     finally { if (current === generation.current) { inFlight.current = false; setBusy(false) } }
   }
   const supported = position && position.instrument.market === 'US' && position.instrument.quoteCurrency === 'USD' && ['STOCK', 'ETF'].includes(position.instrument.assetClass)
-  return <section className="card" aria-label="真实行情与汇率" aria-busy={busy}>
-    <div className="card-heading"><h3>免费日终行情 · Massive</h3><span className="shell-badge">{value?.providerValidation === 'RESPONSE_VALIDATED' ? '本次响应已校验' : value?.providerValidation === 'NOT_VALIDATED' ? '本次未取得有效报价' : '本次 Provider · NOT RUN'}</span></div>
+  return <details className="card finance-market">
+    <summary><Icon name="investments" />日终行情与汇率 · Massive
+      <span className="shell-badge">{busy ? '正在处理…' : error ? '操作未完成' : value?.providerValidation === 'RESPONSE_VALIDATED' ? '本次响应已校验' : value?.providerValidation === 'NOT_VALIDATED' ? '本次未取得有效报价' : '本次未校验行情'}</span>
+    </summary>
+    <section aria-label="真实行情与汇率" aria-busy={busy}>
     <p>个人非商业、仅本人屏幕显示已开放。先读取配置状态，或配置免费 Basic Key，再主动刷新；报价不进入持仓人民币估值，不持久缓存，不支持离线回看。</p>
     <p className="hint">美股 / ETF 使用纽约交易日期，Basic 在纽约午夜后提供前一日数据；周末、节假日回看最近 14 天。FX 参考日期按 UTC 显示。以下服务商数据与原 Finance 合成旧缓存分开显示。</p>
     <div className="finance-toolbar">
@@ -62,5 +66,6 @@ export function FinanceMarketData({ bridge, enabled, position }: { bridge: Works
       {!value.quote && !value.fx && <p>尚无本次可展示的服务商报价；原 Finance 旧缓存请在持仓详情查看来源和时间。</p>}</>}
     {error && <p className="error" role="alert">{error} 结果未知时请先读取状态，不要重复刷新。</p>}
     {!position && <p className="hint">AAPL / SPY 为固定行情查看入口，不会创建持仓。选中投资持仓后可刷新其日终价；合成代码不保证存在真实行情。</p>}
-  </section>
+    </section>
+  </details>
 }

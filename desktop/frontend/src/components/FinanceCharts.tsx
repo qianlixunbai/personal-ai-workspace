@@ -24,24 +24,27 @@ export function FinanceDonut({ title, value, unit = '项', note, onSelect }: { t
   const [selected, setSelected] = useState('')
   const choose = (key: string) => { setSelected(key); onSelect?.(key) }
   const selection = value.items.find(s => s.key === selected)
+  // Keep the full amount under the chart. For long totals the center shows a count instead.
+  const showCount = !selection && value.total.length > 8
   return <section className="card finance-donut-card" aria-label={title}>
-    <div className="card-heading"><h3>{title}</h3><span className="coverage-tag">{unit === '项' ? '完整数量分母' : '完整支出分母'}</span></div>
+    <div className="card-heading"><h3>{title}</h3><span className="coverage-tag">{unit === '项' ? '按数量' : '按支出金额'}</span></div>
     {value.state === 'COMPLETE' ? <><div className="finance-donut-layout">
       <svg viewBox="0 0 200 200" className="finance-donut" aria-label={`${title}，总计 ${value.total} ${unit}`} role="img">
         <circle cx="100" cy="100" r="75" className="donut-track" />
         {value.items.map((s, i) => <circle key={s.key} cx="100" cy="100" r="75" pathLength="10000" fill="none" strokeWidth={selected === s.key ? 30 : 24}
           className={`donut-slice chart-color-${i % 8}`} strokeDasharray={`${s.end - s.start} ${10000 - s.end + s.start}`} strokeDashoffset={-s.start}
           transform="rotate(-90 100 100)" onClick={() => choose(s.key)}><title>{labels[s.key] ?? s.label}：{s.value} {unit} · {s.percentage}%</title></circle>)}
-        <text x="100" y="95" textAnchor="middle" className="donut-center">{unit === '项' ? value.total : 'CNY'}</text>
-        <text x="100" y="119" textAnchor="middle" className="donut-caption">{unit === '项' ? '记录总数' : '支出结构'}</text>
+        <text x="100" y="95" textAnchor="middle" className="donut-center">{selection ? `${selection.percentage}%` : showCount ? value.items.length : value.total}</text>
+        <text x="100" y="119" textAnchor="middle" className="donut-caption">{selection ? '所选占比' : showCount ? '分类数' : unit === '项' ? '记录总数' : '支出 · CNY'}</text>
       </svg>
       <ul className="finance-donut-legend">{value.items.map((s, i) => <li key={s.key}><button className="donut-legend-button" aria-pressed={selected === s.key} onClick={() => choose(s.key)}
         aria-label={`${title} · ${labels[s.key] ?? s.label} · ${s.value} ${unit} · ${s.percentage}%${onSelect ? ' · 查看记录' : ' · 查看详情'}`}>
         <span className={`chart-swatch chart-color-${i % 8}`} /><span>{labels[s.key] ?? s.label}<small>{s.value} {unit}</small></span><strong>{s.percentage}%</strong>
       </button></li>)}</ul>
     </div>{selection && <p className="finance-chart-selection" role="status">{labels[selection.key] ?? selection.label} · <strong>{selection.value} {unit}</strong> · {selection.percentage}% <button className="text-button" onClick={() => setSelected('')}>关闭结构详情</button></p>}
-    {unit !== '项' && <p className="finance-amount">支出总计 {value.total} {unit}</p>}</>
+    </>
       : <p className="dashboard-empty">{value.state === 'EMPTY' ? '此范围没有可形成占比的数据。' : '存在带符号的分类金额，保留支出汇总，不绘制占比圆环。'}</p>}
+    <p className="finance-amount donut-total">{unit === '项' ? '记录总数' : '支出总计'} <strong>{value.total} {unit}</strong></p>
     <p className="hint">{note}</p>
   </section>
 }
@@ -50,36 +53,44 @@ export function FinanceCashChart({ months, plot, selected, onSelect, label = '�
   const [mode, setMode] = useState(initialMode), [hovered, setHovered] = useState('')
   const id = useId()
   // Only server-issued bounded coordinates enter geometry. Exact money never enters Number.
-  const x = (i: number) => 32 + (i + .5) * 696 / months.length
+  const inlineTicks = plot.ticks.every(t => t.amount.length <= 12)
+  const width = 696 / months.length
+  const x = (i: number) => 32 + (i + .5) * width
   const y = (n: number) => 22 + n * .020
   const zero = y(plot.zero), focus = months.find(m => m.month === (hovered || selected))
   const points = months.map((m, i) => m.state === 'FUTURE' ? '' : `${x(i)},${y(plot.net[i]!)}`).filter(Boolean).join(' ')
   return <div className="finance-cash-chart">
     <div className="finance-chart-controls" role="group" aria-label={`${label}图形切换`}>
       <button className="secondary" aria-pressed={mode === 'bars'} onClick={() => setMode('bars')}>收支对比</button><button className="secondary" aria-pressed={mode === 'net'} onClick={() => setMode('net')}>净额趋势</button>
-      <span className="chart-legend"><span className="income-key">收入</span><span className="expense-key">支出</span><span className="net-key">净额</span></span>
+      <span className="chart-legend">{mode === 'bars' && <><span className="income-key">收入</span><span className="expense-key">支出</span></>}<span className="net-key">净额</span></span>
     </div>
     <div className="finance-chart-scroll" tabIndex={0} aria-label={`${label}图，可横向滚动`}>
-      <svg viewBox="0 0 760 266" className="finance-month-chart" role="img" aria-label={`${label} · ${mode === 'bars' ? '分组柱状图与净额线' : '净现金流折线与零基线'}；下方月份按钮提供等价键盘操作`}>
+      <div className={`finance-plot${inlineTicks ? ' with-ticks' : ''}`}>
+      <svg viewBox={inlineTicks ? '-80 0 840 238' : '0 0 760 238'} className="finance-month-chart" role="img" aria-label={`${label} · ${mode === 'bars' ? '分组柱状图与净额线' : '净现金流折线与零基线'}；下方月份按钮提供等价键盘操作`}>
         <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop className="chart-net" stopOpacity=".20" /><stop offset="1" className="chart-net" stopOpacity=".02" /></linearGradient></defs>
-        {plot.ticks.map((t, i) => <line key={i} className="chart-grid" x1="32" x2="728" y1={y(t.coordinate)} y2={y(t.coordinate)} />)}
-        <line className="chart-zero" x1="32" x2="728" y1={zero} y2={zero} /><text className="chart-label" x="6" y={zero + 4}>0</text>
+        {plot.ticks.map(t => <line key={t.coordinate} className="chart-grid" x1="32" x2="728" y1={y(t.coordinate)} y2={y(t.coordinate)}><title>{t.amount} CNY</title></line>)}
+        <line className="chart-zero" x1="32" x2="728" y1={zero} y2={zero} />
+        {inlineTicks ? plot.ticks.map(t => <text key={t.coordinate} className="chart-label" x="20" textAnchor="end" y={y(t.coordinate) + 4}>{t.amount}</text>)
+          : <text className="chart-label" x="6" y={zero + 4}>0</text>}
         {mode === 'net' && points && <polygon points={`${x(0)},${zero} ${points} ${x(months.filter(m => m.state !== 'FUTURE').length - 1)},${zero}`} fill={`url(#${id})`} />}
         {months.map((m, i) => <g key={m.month}>
           {m.state !== 'FUTURE' ? <g className="chart-pick" onMouseEnter={() => setHovered(m.month)} onMouseLeave={() => setHovered('')} onClick={() => onSelect(m.month)}>
-            <rect x={x(i) - 25} y="20" width="50" height="206" className={selected === m.month ? 'chart-month-selected' : 'chart-hit-area'} />
+            <rect x={x(i) - width / 2} y="16" width={width} height="212" rx="6" className={selected === m.month ? 'chart-month-selected' : hovered === m.month ? 'chart-month-hover' : 'chart-hit-area'} />
             {mode === 'bars' && (['income', 'expense'] as const).map((k, j) => <rect key={k} x={x(i) - 19 + j * 20} y={Math.min(zero, y(plot[k][i]!))} width="16" height={Math.abs(zero - y(plot[k][i]!))} rx="3" className={`chart-bar chart-${k}`} />)}
             <circle cx={x(i)} cy={y(plot.net[i]!)} r={selected === m.month ? 6 : 3.5} className={`chart-point ${m.net!.startsWith('-') ? 'chart-expense' : 'chart-net'}`} />
             <title>{m.month} 收入 {m.income} CNY · 支出 {m.expense} CNY · 净额 {m.net} CNY · {m.transactionCount} 笔</title>
           </g> : <text x={x(i)} y="160" textAnchor="middle" className="chart-label">未发生</text>}
-          <text x={x(i)} y="246" textAnchor="middle" className="chart-label">{m.month.slice(5)}月</text><text x={x(i)} y="261" textAnchor="middle" className="chart-year-label">{i === 0 || m.month.endsWith('-01') ? m.month.slice(0, 4) : ''}</text>
         </g>)}
         <polyline points={points} fill="none" className="chart-line chart-net" pointerEvents="none" />
       </svg>
+      <div className="cash-flow-months" role="group" aria-label="选择现金流月份">{months.map((m, i) => <button key={m.month} className="secondary" disabled={m.state === 'FUTURE'} aria-pressed={selected === m.month}
+        onFocus={() => setHovered(m.month)} onBlur={() => setHovered('')} onMouseEnter={() => setHovered(m.month)} onMouseLeave={() => setHovered('')}
+        aria-label={m.state === 'FUTURE' ? `${m.month} 尚未发生` : `${m.month} 收入 ${m.income} CNY，支出 ${m.expense} CNY，净额 ${m.net} CNY`} onClick={event => onSelect(m.month, event.currentTarget)}>
+        {m.month.slice(5)}月{(i === 0 || m.month.endsWith('-01')) && <span>{m.month.slice(0, 4)}</span>}
+      </button>)}</div>
+      </div>
     </div>
     <div className="finance-plot-scale"><span>比例上界 {plot.ticks[0]!.amount} CNY</span><span>下界 {plot.ticks[4]!.amount} CNY</span></div>
     <p className="finance-chart-tooltip" aria-live="polite">{focus && focus.state !== 'FUTURE' ? `${focus.month} · 收入 ${focus.income} CNY · 支出 ${focus.expense} CNY · 净额 ${focus.net} CNY · ${focus.transactionCount} 笔` : '悬停图形或选择月份，查看精确金额与流水入口。'}</p>
-    <div className="cash-flow-months" role="group" aria-label="选择现金流月份">{months.map(m => <button key={m.month} className="secondary" disabled={m.state === 'FUTURE'} aria-pressed={selected === m.month}
-      aria-label={m.state === 'FUTURE' ? `${m.month} 尚未发生` : `${m.month} 收入 ${m.income} CNY，支出 ${m.expense} CNY，净额 ${m.net} CNY`} onClick={event => onSelect(m.month, event.currentTarget)}>{m.month}<span>{m.state === 'FUTURE' ? '尚未发生' : selected === m.month ? '已选中' : '查看明细'}</span></button>)}</div>
   </div>
 }

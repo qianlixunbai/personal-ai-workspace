@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -58,7 +59,7 @@ export function FinanceAssets({ bridge, enabled, openSettings, invalidateNavigat
 
   return <section className="finance-page" aria-label="Finance 只读资产" aria-busy={working}>
     <section className="card">
-      <div className="card-heading"><h2>资产</h2><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh() }}>刷新资产</button></div>
+      <FinanceHeading title="资产" openSettings={openSettings} refreshLabel="刷新资产" disabled={!enabled || working} refresh={() => { void refresh() }} />
       <p role="status">{working ? '正在验证身份并读取资产…' : overview ? `${states[overview.state]}${overview.username ? ` · ${overview.username}` : ''}` : '等待资产读取。'}</p>
       <p className="hint">人工价格估值与市场参考估值分别展示，不合计不同币种。刷新仅重读数据库缓存，不获取或更新行情。</p>
       <div className="finance-toolbar">
@@ -67,7 +68,6 @@ export function FinanceAssets({ bridge, enabled, openSettings, invalidateNavigat
         <label>每页<select aria-label="每页资产数" value={query.size} disabled={!enabled || working} onChange={e => { void refresh({ ...query, page: 0, size: Number(e.target.value) }, null) }}><option value={2}>2 条</option><option value={10}>10 条</option><option value={20}>20 条</option></select></label>
         <button className="secondary" disabled={!enabled || working} onClick={() => { void refresh(initial, null) }}>清除筛选</button>
       </div>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><div className="finance-toolbar"><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button><button disabled={!enabled || working} onClick={() => { void refresh(query, null) }}>返回资产列表</button></div></div>}
     {list && <FinanceAssetAllocation bridge={bridge} enabled={enabled} invalidateNavigation={invalidateNavigation} />}
@@ -97,7 +97,7 @@ export function FinanceAssets({ bridge, enabled, openSettings, invalidateNavigat
 }
 
 function ReferenceDetails({ value: r }: { value: FinanceAssetReference }) {
-  return <section aria-label="市场参考估值"><h3>市场参考估值 · {freshness[r.valuationFreshness]}</h3>
+  return <section className="finance-reference" aria-label="市场参考估值"><h3>市场参考估值 · {freshness[r.valuationFreshness]}</h3>
     <dl className="finance-summary"><div><dt>参考单价 / 状态</dt><dd className="finance-amount">{amount(r.quotePrice, r.quoteCurrency)} · {freshness[r.quoteFreshness]}</dd></div>
       <div><dt>行情来源 / 报价时间 / 获取时间（UTC）</dt><dd>{r.quoteProvider ?? '未提供'} / {r.quoteTime ?? '未提供'} / {r.quoteFetchedAt ?? '未提供'}</dd></div>
       <div><dt>原币参考市值</dt><dd className="finance-amount">{amount(r.nativeMarketValue, r.quoteCurrency)}</dd></div>

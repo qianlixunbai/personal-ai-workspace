@@ -1,10 +1,14 @@
 /** String grouping only: never parse, round, scale, or recalculate authoritative amounts. */
+export function groupAmount(value: string) {
+  const [integer = '', fraction] = value.split('.')
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : `.${fraction}`)
+}
+
 export function FinanceAmount({ value, currency = '' }: { value: string | null; currency?: string }) {
   if (value === null) return <>未知 / 未提供</>
-  const [integer = '', fraction] = value.split('.')
-  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction === undefined ? '' : `.${fraction}`)
+  const [integer = ''] = value.split('.')
   const suffix = currency ? ` ${currency}` : ''
-  return <><span title={`${value}${suffix}`}>{grouped}{suffix}</span>{integer.replace('-', '').length > 12 && <details><summary>查看精确原值</summary><code>{value}{suffix}</code></details>}</>
+  return <><span title={`${value}${suffix}`}>{groupAmount(value)}{suffix}</span>{integer.replace('-', '').length > 12 && <details><summary>查看精确原值</summary><code>{value}{suffix}</code></details>}</>
 }
 export function FinanceDataContext({ context }: { context?: string | undefined }) {
   return <aside className="card" aria-label="Finance 数据来源"><strong>{context === 'SYNTHETIC' ? 'Synthetic Finance · 合成验收数据' : 'Finance 数据来源尚未核验'}</strong>

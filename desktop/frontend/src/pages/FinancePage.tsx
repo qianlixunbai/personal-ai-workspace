@@ -1,3 +1,4 @@
+import { FinanceHeading } from '../components/FinanceHeading'
 import { FinanceDashboardView } from '../components/FinanceAnnual'
 import { FinanceImports } from '../components/FinanceImports'
 import { FinanceHistory } from '../components/FinanceHistory'
@@ -10,6 +11,7 @@ import { FinanceBudgets } from '../components/FinanceBudgets'
 import { FinanceAssets } from '../components/FinanceAssets'
 import { FinanceInvestments } from '../components/FinanceInvestments'
 import { Icon } from '../components/Icon'
+import { FinanceAmount } from '../components/FinanceAmount'
 import { invalidFinanceIdentity, type FinanceIntent, type FinanceReturn, type FinanceView } from './financeNavigation'
 
 const initialQuery: FinanceQuery = { page: 0, size: 10, status: 'ALL', sort: 'ID_ASC' }
@@ -60,12 +62,14 @@ export function FinancePage({ bridge, enabled, openSettings }: { bridge: Workspa
   }
   return <div className="finance-layout">
     <nav className="finance-navigation" aria-label="Finance 视图">
-      {financeGroups.map(group => <div className="finance-nav-group" key={group.label}><p className="nav-group-label">{group.label}</p>
-        {group.items.map(item => <button key={item.id} aria-label={`${item.name} · ${item.label}`} aria-current={view === item.id ? 'page' : undefined} aria-pressed={view === item.id} onClick={() => selectView(item.id)}><Icon name={item.id} /><span className="finance-nav-copy">{item.label}</span></button>)}
+      {financeGroups.map(group => <div className="finance-nav-group" role="group" aria-label={group.label} key={group.label}>
+        {group.items.map(item => <button key={item.id} title={item.label} aria-label={`${item.name} · ${item.label}`} aria-current={view === item.id ? 'page' : undefined} aria-pressed={view === item.id} onClick={() => selectView(item.id)}>
+          <Icon name={item.id} /><span>{item.id === 'budgets' ? '预算说明' : item.id === 'history' ? '投资历史' : item.id === 'portfolio' ? '投资组合' : item.label}</span>
+        </button>)}
       </div>)}
     </nav>
-    <label className="finance-picker">选择 Finance 页面<select value={view} onChange={event => selectView(event.target.value as FinanceView)}>
-      {financeGroups.map(group => <optgroup key={group.label} label={group.label}>{group.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.label}</option>)}</optgroup>)}
+    <label className="finance-picker"><Icon name={view} />财务视图<select value={view} onChange={event => selectView(event.target.value as FinanceView)}>
+      {financeGroups.map(group => <optgroup key={group.label} label={group.label}>{group.items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>)}
     </select></label>
     {back.length > 0 && <div className="finance-back"><button className="secondary" onClick={goBack}>返回{back[back.length - 1]!.view === 'dashboard' ? '财务总览' : back[back.length - 1]!.view === 'portfolio' ? '投资组合' : '持仓上下文'}</button><span className="hint">返回后重新验证身份并读取数据</span></div>}
     <div className="finance-content" ref={content} tabIndex={-1} key={entry}>
@@ -137,21 +141,19 @@ function FinanceAccountPage({ bridge, enabled, openSettings, invalidateNavigatio
 
   return <section className="finance-page" aria-label="Finance 只读管理" aria-busy={working}>
     <section className="card finance-overview" aria-labelledby="finance-overview-title">
-      <div className="card-heading"><h2 id="finance-overview-title">账户总览</h2>
-        <button className="secondary" disabled={!enabled || working} onClick={() => { void refresh() }}>刷新 Finance</button></div>
+      <FinanceHeading id="finance-overview-title" title="账户总览" openSettings={openSettings} refreshLabel="刷新 Finance" disabled={!enabled || working} refresh={() => { void refresh() }} />
       <p role="status">{working ? '正在验证身份并读取账户…' : overview ? states[overview.state] : '等待刷新 Finance 状态。'}</p>
       {overview?.state === 'READY' && <>
         <dl className="finance-summary">
           <div><dt>当前 Finance 用户</dt><dd>{overview.username}</dd></div>
           <div><dt>账户数量 · 全部币种与状态</dt><dd>{overview.accountCount}</dd></div>
-          <div className="finance-total"><dt>CNY 账户总余额</dt><dd className="finance-amount">{overview.cnyBalance!.balance} CNY</dd></div>
+          <div className="finance-total"><dt>CNY 账户总余额</dt><dd className="finance-amount"><FinanceAmount value={overview.cnyBalance!.balance} currency="CNY" /></dd></div>
         </dl>
         {!overview.account && <p>当前绑定用户没有 CNY 账户。</p>}
         <p className="hint">包含使用中与停用的 CNY 账户；其他币种不折算。只读快照，以手动刷新结果为准。</p>
         <a href="#finance-account-list" onClick={e => { e.preventDefault(); document.getElementById('finance-account-list')?.focus() }}>查看账户列表</a>
       </>}
-      <div className="finance-toolbar"><span className="hint">{refreshed ? `最近成功刷新：${refreshed}` : '尚无本次成功刷新'}</span>
-        <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button></div>
+      <p className="hint">{refreshed ? `最近成功刷新：${refreshed}` : '尚无本次成功刷新'}</p>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><div className="finance-toolbar">
       <button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button>
@@ -170,7 +172,7 @@ function FinanceAccountPage({ bridge, enabled, openSettings, invalidateNavigatio
         <thead><tr><th>账户名称 / ID</th><th>类型</th><th>状态</th><th>币种</th><th className="finance-amount">精确余额</th></tr></thead>
         <tbody>{list.items.map(account => <tr key={account.id}>
           <td><button className="finance-account-link" aria-pressed={selected === account.id} onClick={() => { void refresh(query, account.id) }}>{account.name}</button><small>账户 ID {account.id}</small></td>
-          <td>{typeLabel(account.type)}</td><td>{statusLabel(account.status)}</td><td>{account.currency}</td><td className="finance-amount">{account.balance} {account.currency}</td>
+          <td>{typeLabel(account.type)}</td><td><span className={`transaction-kind ${account.status === 'ACTIVE' ? 'kind-income' : ''}`}>{statusLabel(account.status)}</span></td><td>{account.currency}</td><td className="finance-amount"><FinanceAmount value={account.balance} currency={account.currency} /></td>
         </tr>)}</tbody></table></div> : <p>当前筛选下没有账户。</p>)}
       {list && <div className="pagination">
         <button disabled={working || query.page === 0} onClick={() => { void refresh({ ...query, page: query.page - 1 }, null) }}>上一页</button>

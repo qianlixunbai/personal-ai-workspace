@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -68,11 +69,10 @@ export function FinanceHistory({ bridge, enabled, openSettings, initialPosition 
     void refresh(q, null, [])
   }
   return <section className="finance-page" aria-label="Investment History 只读投资历史" aria-busy={working}>
-    <section className="card"><div className="card-heading"><h2>Investment History · 投资交易历史</h2><button disabled={!enabled || working} onClick={() => { void refresh({ ...query, cursor: '' }, selected, []) }}>刷新投资历史</button></div>
+    <section className="card"><FinanceHeading title="投资交易历史" openSettings={openSettings} refreshLabel="刷新投资历史" disabled={!enabled || working} refresh={() => { void refresh({ ...query, cursor: '' }, selected, []) }} />
       <p role="status">{working ? '正在验证身份并读取投资历史…' : overview ? states[overview.state] : '等待读取投资历史。'}</p>
       {overview?.state === 'READY' && <p>当前 Finance 用户：{overview.username}</p>}
       <p className="hint">逻辑交易与不可变物理事实分别展示。账务金额为来源 CNY；Instrument 报价币种不改变账本口径。全部成本、盈亏、回执和当前持仓均由服务端提供。</p>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
     </section>
     <section className="card" aria-label="投资历史筛选"><form onSubmit={e => { e.preventDefault(); apply() }}><div className="finance-toolbar">
       {([['positionId', '历史 Position ID'], ['accountId', '历史 Account ID'], ['instrumentId', '历史 Instrument ID']] as const).map(([key, label]) => <label key={key}>{label}<input aria-label={label} inputMode="numeric" maxLength={19} value={filters[key]} disabled={working} onChange={e => field(key, e.target.value)} /></label>)}
@@ -81,7 +81,7 @@ export function FinanceHistory({ bridge, enabled, openSettings, initialPosition 
       <label>起始 Instant · UTC<input aria-label="历史起始 UTC Instant" placeholder="2026-10-01T08:00:00Z" value={filters.from} disabled={working} maxLength={40} onChange={e => field('from', e.target.value)} /></label>
       <label>结束 Instant · UTC<input aria-label="历史结束 UTC Instant" placeholder="2026-10-02T08:00:00Z" value={filters.to} disabled={working} maxLength={40} onChange={e => field('to', e.target.value)} /></label>
       <label>每页<select aria-label="每页投资历史数" value={filters.size} disabled={working} onChange={e => setFilters(v => ({ ...v, size: Number(e.target.value) }))}><option value={2}>2 条</option><option value={10}>10 条</option><option value={20}>20 条</option></select></label>
-      <button disabled={!enabled || working}>应用历史筛选</button><button type="button" className="secondary" disabled={!enabled || working} onClick={() => { setFilters(initial); void refresh(initial, null, []) }}>清除历史筛选</button>
+      <button className="primary" disabled={!enabled || working}>应用历史筛选</button><button type="button" className="secondary" disabled={!enabled || working} onClick={() => { setFilters(initial); void refresh(initial, null, []) }}>清除历史筛选</button>
     </div></form><p className="hint">有效交易时间区间为 [from, to)：包含起点，排除终点。使用带 Z 的 UTC Instant，保留原始精度，不按本地自然日转换。留空表示不限制。筛选和刷新从首页重新读取。</p></section>
     {error && <div className="error" role="alert"><p>{error}</p><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试投资历史</button></div>}
     {list && <section className="card"><h2>逻辑投资交易</h2>{list.records.length ? <div className="finance-table-scroll" tabIndex={0} aria-label="投资历史表格，可横向滚动"><table><thead><tr><th>逻辑交易 / Instrument</th><th>账户 / Position</th><th>有效交易时间 · UTC</th><th>类型 / 修正</th><th>数量</th><th>净额 · CNY</th></tr></thead><tbody>

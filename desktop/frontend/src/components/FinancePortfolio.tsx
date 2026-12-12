@@ -1,3 +1,4 @@
+import { FinanceHeading } from './FinanceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -47,10 +48,9 @@ export function FinancePortfolio({ bridge, enabled, openSettings, navigate, inva
     groupedWarnings.set(key, [...groupedWarnings.get(key) ?? [], warning])
   }
   return <section className="finance-page" aria-label="Finance 只读投资组合统计" aria-busy={working}>
-    <section className="card"><div className="card-heading"><h2>Portfolio Summary · 投资组合统计</h2><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh() }}>刷新组合统计</button></div>
+    <section className="card"><FinanceHeading title="投资组合统计" openSettings={openSettings} refreshLabel="刷新组合统计" disabled={!enabled || working} refresh={() => { void refresh() }} />
       <p role="status">{working ? '正在验证身份并读取组合统计…' : overview ? `${states[overview.state]}${overview.username ? ` · ${overview.username}` : ''}` : '等待组合统计读取。'}</p>
       <p className="hint">当前用户全部交易驱动持仓，不受持仓列表分页或筛选影响；不包含 LEGACY 资产。刷新只重读缓存。</p>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button></div>}
     <FinanceDataContext context={overview?.dataContext} />
@@ -67,7 +67,7 @@ export function FinancePortfolio({ bridge, enabled, openSettings, navigate, inva
           <div><dt>OPEN 持仓总账务成本</dt><dd className="finance-amount"><FinanceAmount value={value.openTotalCost} currency="CNY" /></dd></div><div><dt>累计已实现盈亏 · 全部持仓</dt><dd className="finance-amount"><FinanceAmount value={value.cumulativeRealizedProfitLoss} currency="CNY" /></dd></div></dl>
         <p className="hint">沿用来源 CNY 账务口径，直接读取持仓投影。人工参考价格和市场估值不计入账务金额。</p>
       </section>
-      <section className="card" aria-label="组合缓存市场参考估值"><h3>{r.freshness === 'PARTIAL' ? '已估值部分的缓存市场参考值' : '缓存市场参考估值'} · CNY</h3>
+      <section className="card finance-reference" aria-label="组合缓存市场参考估值"><h3>{r.freshness === 'PARTIAL' ? '已估值部分的缓存市场参考值' : '缓存市场参考估值'} · CNY</h3>
         <dl className="finance-summary"><div><dt>参考值</dt><dd className="finance-amount">{r.value === null ? '未知 / 无可用估值' : <FinanceAmount value={r.value} currency="CNY" />}</dd></div>
           <div><dt>已估值 / 应估值持仓</dt><dd>{r.valuedPositionCount} / {r.totalOpenPositionCount}</dd></div><div><dt>来源估值状态</dt><dd>{r.freshness} · {freshness[r.freshness]}</dd></div></dl>
         {r.totalOpenPositionCount === 0 ? <p>没有 OPEN 持仓，来源返回 0/0、null 与 UNAVAILABLE，不表示行情读取失败。</p>

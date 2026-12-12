@@ -1,3 +1,5 @@
+import { FinanceHeading } from './FinanceHeading'
+import { FinanceAmount } from './FinanceAmount'
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceClient } from '../bridge/client'
 import type { FinanceOverview } from '../bridge/finance'
@@ -59,7 +61,7 @@ export function FinanceTransactions({ bridge, enabled, openSettings, intent, inv
 
   return <section className="finance-page" aria-label="Finance 只读交易流水" aria-busy={working}>
     <section className="card">
-      <div className="card-heading"><h2>交易流水</h2><button className="secondary" disabled={!enabled || working} onClick={() => { void refresh() }}>刷新交易</button></div>
+      <FinanceHeading title="交易流水" openSettings={openSettings} refreshLabel="刷新交易" disabled={!enabled || working} refresh={() => { void refresh() }} />
       <p role="status">{working ? '正在验证身份并读取交易…' : overview ? `${states[overview.state]}${overview.username ? ` · ${overview.username}` : ''}` : '等待交易读取。'}</p>
       <p className="hint">只读原币金额；按交易日期、ID 降序排列，同值按来源排序。日期按 Finance 原始本地时间显示，不转换时区。</p>
       {query.cashFlowMonth && <p className="finance-filter-notice" role="status">Finance 收支统计明细 · {query.cashFlowMonth} · {labels[query.type]} ({query.type}) · 普通交易 TRANSACTION · CNY · Asia/Shanghai<br />范围：{query.startDate} 00:00（含）至 {cashFlowCutoff(query.cashFlowMonth, query.cashFlowAsOf!)}（不含）；快照截止 {query.cashFlowAsOf}。返回时重新查询，不保存原快照；来源记录如有变化，金额可能变化。</p>}
@@ -75,12 +77,14 @@ export function FinanceTransactions({ bridge, enabled, openSettings, intent, inv
           <label>{draft.cashFlowMonth ? '结束时间见统计范围' : '结束日期（含当天）'}<input aria-label="交易结束日期" disabled={!!draft.cashFlowMonth} type="date" min="0001-01-01" max="9999-12-31" value={draft.endDate} onChange={e => setDraft({ ...draft, endDate: e.target.value })} /></label>
           <label>交易类型<select aria-label="交易类型" value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value as FinanceTransactionQuery['type'] })}>{transactionTypes.filter(type => !draft.cashFlowMonth || type === 'INCOME' || type === 'EXPENSE').map(type => <option key={type} value={type}>{labels[type]}</option>)}</select></label>
           <label>每页<select aria-label="每页交易数" value={draft.size} onChange={e => setDraft({ ...draft, size: Number(e.target.value) })}><option value={2}>2 条</option><option value={10}>10 条</option><option value={20}>20 条</option></select></label>
-          <button type="submit" disabled={!isFinanceTransactionSearchQuery(draft.query ?? '')}>应用筛选</button><button type="button" className="secondary" onClick={() => { void refresh(initial, null) }}>清除筛选</button>
+          <button type="submit" className="primary" disabled={!isFinanceTransactionSearchQuery(draft.query ?? '')}>应用筛选</button><button type="button" className="secondary" onClick={() => { void refresh(initial, null) }}>清除筛选</button>
         </fieldset>
       </form>
-      <p className="hint">账户 ID 可在 Accounts 账户列表查看；转账匹配转出或转入账户。</p>
-      <p className="hint">备注按连续原文匹配全部符合筛选条件的记录，区分大小写；% 和 _ 也是普通字符。最多 128 个字符，留空取消备注条件。修改后点击“应用筛选”；翻页继续使用已应用的条件。{!isFinanceTransactionSearchQuery(draft.query ?? '') && '当前关键词含无效字符、纯空白或超过长度限制。'}</p>
-      <button className="secondary" onClick={openSettings}>Finance 配置与身份绑定</button>
+      {!isFinanceTransactionSearchQuery(draft.query ?? '') && <p role="alert" className="error">当前关键词含无效字符、纯空白或超过 128 个字符。</p>}
+      <details className="finance-filter-help"><summary>账户 ID 与备注匹配规则</summary>
+        <p>在账户列表中查找 ID。转账会匹配转出或转入账户。备注按连续原文匹配，区分大小写，% 和 _ 也按普通字符处理。最多 128 个字符，留空可取消备注条件。</p>
+        <p>修改后点击“应用筛选”。翻页时会继续使用已应用的条件。</p>
+      </details>
     </section>
     {error && <div className="error" role="alert"><p>{error}</p><div className="finance-toolbar"><button disabled={!enabled || working} onClick={() => { void refresh() }}>重试</button><button disabled={!enabled || working} onClick={() => { void refresh(query, null) }}>返回交易列表</button></div></div>}
     {list && <section className="card" aria-label="交易列表">
@@ -91,7 +95,8 @@ export function FinanceTransactions({ bridge, enabled, openSettings, intent, inv
           <button id={`finance-row-${row.kind}-${row.id}`} className="finance-account-link" aria-pressed={selected?.kind === row.kind && selected.id === row.id} onClick={() => { void refresh(query, row) }}>{timeText(row.transactedAt)}</button>
           <small>{row.kind === 'TRANSFER' ? '转账' : '流水'} ID {row.id}</small>
           {query.query && <p className="hint" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.description}</p>}</td>
-          <td>{labels[row.type]} · {row.type}</td><td>{accountText(row)}</td><td className="finance-amount">{row.amount} {row.currency}</td></tr>)}</tbody>
+          <td><span className={`transaction-kind ${row.type === 'INCOME' ? 'kind-income' : row.type === 'EXPENSE' ? 'kind-expense' : ''}`}>{labels[row.type]} · {row.type}</span></td>
+          <td>{accountText(row)}</td><td className="finance-amount"><FinanceAmount value={row.amount} currency={row.currency} /></td></tr>)}</tbody>
       </table></div> : <p>当前筛选下没有交易。</p>}
       <div className="pagination"><button disabled={working || query.page === 0} onClick={() => { void refresh({ ...query, page: query.page - 1 }, null) }}>上一页</button>
         <span>第 {query.page + 1} 页 · 共 {list.total} 笔交易</span>

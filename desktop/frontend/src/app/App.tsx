@@ -3,7 +3,7 @@ import type { WorkspaceClient } from '../bridge/client'
 import type { NativeMethod, ShellStatus } from '../bridge/contracts'
 import { pages, pageFromHash } from './navigation'
 import { readTheme, saveTheme } from './theme'
-import { SettingsPage } from '../pages/SettingsPage'
+import { SettingsPage, type SettingsSection } from '../pages/SettingsPage'
 import { MemoryPage } from '../pages/MemoryPage'
 import type { MemoryDraftReceiver, MemoryLeaveGuard } from '../pages/MemoryPage'
 import { emptyMemory } from '../bridge/memory'
@@ -13,7 +13,8 @@ import { ConversationsPage } from '../pages/ConversationsPage'
 import { FinancePage } from '../pages/FinancePage'
 import { KnowledgePage } from '../pages/KnowledgePage'
 import { Icon } from '../components/Icon'
-import { FinanceArtwork } from '../components/FinanceArtwork'
+import { FlightMark } from '../components/FlightMark'
+import { ModelMenu } from '../components/ModelMenu'
 import { WorkspaceSearchDialog } from '../components/WorkspaceSearchDialog'
 
 export function App({ bridge }: { bridge: WorkspaceClient }) {
@@ -30,12 +31,8 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
   const pageRef = useRef(page); pageRef.current = page
   const leaveMemory = useRef<MemoryLeaveGuard>(leave => leave())
   const receiveMemoryDraft = useRef<MemoryDraftReceiver>(() => false)
-  const focusRuntime = useRef(false)
-  const showRuntime = () => {
-    const group = document.getElementById('settings-connection')
-    if (group instanceof HTMLDetailsElement) group.open = true
-    document.getElementById('workspace-status-title')?.focus()
-  }
+  const [collapsed, setCollapsed] = useState(false)
+  const [section, setSection] = useState<SettingsSection>('workspace-status-title')
   const registerLeave = useCallback((guard: MemoryLeaveGuard) => { leaveMemory.current = guard; return () => { leaveMemory.current = leave => leave() } }, [])
   const registerDraft = useCallback((receive: MemoryDraftReceiver) => { receiveMemoryDraft.current = receive; return () => { receiveMemoryDraft.current = () => false } }, [])
   const draftFromSource = (content: string, role: MemoryDraftSource) => {
@@ -44,12 +41,16 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
       if (token === generation.current) navigate('memory')
     }, role)) setNotice('请先完成记忆编辑器中的操作，再重试。')
   }
-  const navigate = (next: typeof page, runtime = false) => {
-    if (next === pageRef.current) {
-      if (runtime) showRuntime()
-      return
+  const navigate = (next: typeof page, target?: SettingsSection) => {
+    const commit = () => {
+      setSearchOpen(false)
+      if (next === 'settings') setSection(target ?? 'workspace-status-title')
+      history.replaceState(null, '', `#/${next}`)
+      setPage(next)
+      window.scrollTo(0, 0)
+      heading.current?.focus({ preventScroll: true })
     }
-    const commit = () => { setSearchOpen(false); focusRuntime.current = runtime; history.replaceState(null, '', `#/${next}`); setPage(next); heading.current?.focus({ preventScroll: true }) }
+    if (next === pageRef.current && !target) return
     if (pageRef.current === 'memory') leaveMemory.current(commit); else commit()
   }
   useEffect(() => {
@@ -90,11 +91,20 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
   }, [])
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
   useEffect(() => {
-    if (page === 'settings' && focusRuntime.current) {
-      focusRuntime.current = false
-      showRuntime()
+    const search = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.ctrlKey ||
+        event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k' || !status || busy || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setSearchOpen(true)
     }
-  }, [page])
+    window.addEventListener('keydown', search)
+    return () => window.removeEventListener('keydown', search)
+  }, [status, busy])
+  useEffect(() => {
+    if (!notice || busy) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice, busy])
   const run = async (method?: NativeMethod) => {
     const current = generation.current
     const request = method ? statusRequest.current : ++statusRequest.current
@@ -114,34 +124,53 @@ export function App({ bridge }: { bridge: WorkspaceClient }) {
   }
   const current = pages.find(item => item.id === page)!
   const runtimeConfirmed = status?.runtime === 'Available' && status.credential === 'Ready'
-  const runtimeLabel = status ? runtimeConfirmed ? 'Runtime 可访问' : 'Runtime 待确认' : '正在连接'
-  return <div className={`workspace workspace-${page}`}>
+  const runtimeLabel = status ? runtimeConfirmed ? '本机已连接' : '连接待确认' : busy ? '正在连接' : '连接不可用'
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light'
+    saveTheme(next)
+    setTheme(next)
+  }
+  return <div className={`workspace workspace-${page}`} data-collapsed={collapsed}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>跳到页面内容</a>
-    <aside className="sidebar"><div className="brand"><span className="brand-mark"><Icon name="cube" /></span><div>个人 AI 工作区<span>Personal AI Workspace</span></div></div>
+    <aside className="sidebar">
+      <div className="brand" aria-label="Personal AI Workspace"><FlightMark /><div>Personal AI<span>Workspace</span></div></div>
+      <button className="workspace-search-entry" title="查找工作区 (Ctrl+K)" aria-label="查找工作区" aria-keyshortcuts="Control+k"
+        disabled={!status || busy} onClick={() => setSearchOpen(true)}><Icon name="search" /><span className="nav-copy">查找工作区</span><kbd>Ctrl K</kbd></button>
       <nav className="workspace-navigation" aria-label="工作区页面">{(['工作', '资料', '业务'] as const).map(group => <div className="nav-group" key={group}>
-        <p className="nav-group-label">{group}</p>{pages.filter(item => item.group === group).map(item => <a key={item.id} href={`#/${item.id}`} title={item.label} aria-label={item.label} onClick={event => { event.preventDefault(); navigate(item.id) }} aria-current={item.id === page ? 'page' : undefined}>
-          <Icon name={item.id} /><span className="nav-copy"><span className="nav-label">{item.label}</span></span></a>)}</div>)}</nav>
-      <label className="workspace-picker">工作区页面<select value={page} onChange={event => navigate(event.target.value as typeof page)}>{pages.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        <p className="nav-group-label">{{ 工作: '工作区', 资料: '个人资料', 业务: '应用' }[group]}</p>
+        {pages.filter(item => item.group === group).map(item => <a key={item.id} href={`#/${item.id}`} title={item.label} aria-label={item.label}
+          onClick={event => { event.preventDefault(); navigate(item.id) }} aria-current={item.id === page ? 'page' : undefined}>
+          <Icon name={item.id} /><span className="nav-copy">{item.label}</span></a>)}</div>)}</nav>
+      <label className="workspace-picker"><span className="sr-only">工作区页面</span><select value={page} onChange={event => navigate(event.target.value as typeof page)}>{pages.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       <div className="sidebar-bottom">
-        <button className="runtime-link workspace-search-entry" title="查找工作区" aria-label="查找工作区" disabled={!status || busy} onClick={() => setSearchOpen(true)}><Icon name="search" /><span className="nav-copy">查找工作区</span></button>
-        <button className="runtime-link" title={`${runtimeLabel}；查看本机运行状态，模型状态请在设置中检查`} aria-label={`${runtimeLabel}，查看本机运行状态`} onClick={() => navigate('settings', true)}><Icon name="status" /><span className="nav-copy"><span>{runtimeLabel}</span></span><span className={`dot ${runtimeConfirmed ? 'online' : ''}`} /></button>
-        <a className="settings-link" href="#/settings" title="设置" aria-label="设置" aria-current={page === 'settings' ? 'page' : undefined} onClick={event => { event.preventDefault(); navigate('settings') }}><Icon name="settings" /><span className="nav-copy"><span className="nav-label">设置</span></span></a>
-        <button className="theme-button" title={`切换到${theme === 'light' ? '深色' : '浅色'}主题`} aria-label={`切换到${theme === 'light' ? '深色' : '浅色'}主题`} onClick={() => { const next = theme === 'light' ? 'dark' : 'light'; saveTheme(next); setTheme(next) }}><Icon name={theme === 'light' ? 'moon' : 'sun'} /><span className="nav-copy"><span>{theme === 'light' ? '深色模式' : '浅色模式'}</span></span></button>
-        <span className="development-label">开发预览版</span></div>
+        <div className="rail-actions">
+          <a className="settings-link" href="#/settings" title="设置" aria-label="设置" aria-current={page === 'settings' ? 'page' : undefined}
+            onClick={event => { event.preventDefault(); navigate('settings') }}><Icon name="settings" /><span className="nav-copy">设置</span></a>
+          <button className="theme-button" title={`切换到${theme === 'light' ? '深色' : '浅色'}主题`} onClick={toggleTheme}><Icon name={theme === 'light' ? 'moon' : 'sun'} /></button>
+        </div>
+        <button className="runtime-link" title={`${runtimeLabel}，查看本机运行状态`} aria-label={`${runtimeLabel}，查看本机运行状态`} onClick={() => navigate('settings', 'workspace-status-title')}>
+          <span className={`dot ${runtimeConfirmed ? 'online' : ''}`} /><span className="nav-copy">{runtimeLabel}</span><span className="development-label">开发版</span>
+        </button>
+      </div>
     </aside>
-    <main id="main-content" tabIndex={-1}><header className={`page-header ${page === 'finance' ? 'finance-hero' : ''}`}>
-      {page === 'finance' && <FinanceArtwork />}
-      <div className="page-heading-copy"><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p>{current.subtitle}</p></div>
-      {page === 'assistant' && <span className="shortcut-hint" title="在其他应用选中文字后使用；也可从托盘打开">快速助手 <kbd>Ctrl + Alt + Shift + Q</kbd></span>}</header>
+    <main id="main-content" tabIndex={-1}>
+      <header className="page-header">
+        <button className="rail-toggle" title={collapsed ? '展开侧边栏' : '收起侧边栏'} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><Icon name="panel" /></button>
+        <h1 ref={heading} tabIndex={-1}>{current.label}<span lang="en">{current.name}</span></h1>
+        {(page === 'assistant' || page === 'translate') &&
+          <ModelMenu key={page} bridge={bridge} connected={runtimeConfirmed} open={() => navigate('settings', 'models-title')} />}
+        {page === 'finance' && <span className="readonly-label"><Icon name="shield" />只读</span>}
+      </header>
       <div className="page-content" aria-busy={busy}>
         {(['assistant', 'translate'] as const).map(kind => <div key={kind} hidden={page !== kind}>
-          <OperationPage kind={kind} bridge={bridge} enabled={!!status && !busy} status={status} visible={page === kind} /></div>)}
+          <OperationPage kind={kind} bridge={bridge} enabled={!!status && !busy} visible={page === kind} navigate={navigate} /></div>)}
         <div hidden={page !== 'conversations'}><ConversationsPage bridge={bridge} enabled={!!status && !busy} visible={page === 'conversations'} onMemoryDraft={draftFromSource} /></div>
         <div hidden={page !== 'memory'}><MemoryPage bridge={bridge} enabled={!!status && !busy} visible={page === 'memory'} registerLeave={registerLeave} registerDraft={registerDraft} openBackup={() => { void run('native.openMemoryBackup') }} /></div>
         <div hidden={page !== 'knowledge'}><KnowledgePage bridge={bridge} enabled={!!status && !busy} visible={page === 'knowledge'} onMemoryDraft={draftFromSource} /></div>
-        {page === 'finance' && <FinancePage bridge={bridge} enabled={!!status && !busy} openSettings={() => navigate('settings')} />}
-        {page === 'settings' && <SettingsPage bridge={bridge} status={status} busy={busy} open={method => { void run(method) }} refresh={() => { void run() }} onRuntimeUnconfirmed={invalidateRuntimeObservation} navigate={navigate} />}
-        {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="operation-status">{notice}</p>}
+        {page === 'finance' && <FinancePage bridge={bridge} enabled={!!status && !busy} openSettings={() => navigate('settings', 'settings-finance-title')} />}
+        {page === 'settings' && <SettingsPage section={section} select={setSection} bridge={bridge} status={status} busy={busy} open={method => { void run(method) }} refresh={() => { void run() }} onRuntimeUnconfirmed={invalidateRuntimeObservation} navigate={navigate} />}
+        {error && <div role="alert" className="toast error">{error}<button title="关闭提示" onClick={() => setError('')}><Icon name="close" /></button></div>}
+        {notice && <div role="status" className="toast">{busy ? <span className="spinner" /> : <Icon name="check" />}{notice}</div>}
       </div>
     </main>
     {searchOpen && !!status && !busy && <WorkspaceSearchDialog bridge={bridge} close={() => setSearchOpen(false)} />}

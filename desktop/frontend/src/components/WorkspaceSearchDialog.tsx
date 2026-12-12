@@ -5,6 +5,7 @@ import { isConversationSearchQuery } from '../bridge/conversations'
 import type { ConversationSearchHit, ConversationSearchPage, ConversationSearchScope } from '../bridge/conversations'
 import type { MemoryList, MemoryMetadata, MemoryStatus } from '../bridge/memory'
 import type { KnowledgeSearchHit, KnowledgeSearchResult } from '../bridge/knowledgeSearch'
+import { Icon } from './Icon'
 import { HighlightedText } from './HighlightedText'
 import { MemoryPreview } from './MemoryPreview'
 import { searchReadError, WorkspaceConversationReader, WorkspaceKnowledgeReader } from './WorkspaceSearchReaders'
@@ -24,6 +25,7 @@ export function WorkspaceSearchDialog({ bridge, close, preparation }: {
   bridge: WorkspaceClient; close: () => void; preparation?: ContextPreparation
 }) {
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLInputElement>(null)
+  const history = useRef<HTMLDetailsElement>(null)
   const readerFocus = useRef<HTMLButtonElement>(null), resultFocus = useRef<HTMLButtonElement | null>(null)
   const closeRef = useRef(close); closeRef.current = close
   const generation = useRef(0), pending = useRef(0), composing = useRef(false)
@@ -107,10 +109,10 @@ export function WorkspaceSearchDialog({ bridge, close, preparation }: {
   const retry = (action: () => void) => { if (!pending.current) { setSelection(null); action() } }
   return <dialog ref={dialog} className="workspace-search-dialog" aria-labelledby="workspace-search-title"
     onCancel={event => { event.preventDefault(); closeRef.current() }}>
-    <div className="workspace-search-heading"><h2 id="workspace-search-title">{preparation ? '准备会话参考' : '查找工作区'}</h2><button onClick={close}>{preparation ? '关闭参考准备' : '关闭查找'}</button></div>
+    <div className="workspace-search-heading"><h2 id="workspace-search-title"><Icon name="search" />{preparation ? '准备会话参考' : '查找工作区'}</h2><button title="关闭 (Esc)" onClick={close}><Icon name="close" /><span className="sr-only">{preparation ? '关闭参考准备' : '关闭查找'}</span></button></div>
     <p className="hint">{preparation ? '查找并阅读资料、记忆或历史消息，明确加入参考后预览完整消息。关闭会丢弃尚未插入的选项，原会话草稿保持不变。' : '查找已保存的记忆、对话消息和资料。打开结果只读查看，关闭后继续当前草稿。'}</p>
     <form onSubmit={event => { event.preventDefault(); search() }}>
-      <label>工作区关键词<input ref={input} value={query} disabled={busy} aria-describedby="workspace-search-query-hint"
+      <label>工作区关键词<input ref={input} placeholder="搜索记忆、对话和知识库…" autoComplete="off" value={query} disabled={busy} aria-describedby="workspace-search-query-hint"
         onChange={event => setQuery(event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => { if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing)) event.preventDefault() }} /></label>
       <div className="workspace-search-filters"><label>记忆范围<select value={memoryStatus} disabled={busy} onChange={event => setMemoryStatus(event.target.value as MemoryStatus)}>
@@ -166,8 +168,11 @@ export function WorkspaceSearchDialog({ bridge, close, preparation }: {
         </>}
       </div></div>
     </>}
-    <WorkspaceAnswerHistory bridge={bridge} selected={answerSelection} choose={setAnswerSelection} disabled={preparing}
-      prepare={preparation && !preparing ? addReference : undefined} />
+    <details ref={history} className="search-history">
+      <summary><Icon name="clock" />知识问答历史</summary>
+      <WorkspaceAnswerHistory bridge={bridge} selected={answerSelection} choose={setAnswerSelection} disabled={preparing}
+        prepare={preparation && !preparing ? addReference : undefined} />
+    </details>
     {preparation && <section className="conversation-reference-review" aria-label="待插入的会话参考" aria-busy={preparing}>
       <h3>准备给：<bdi>{preparation.title}</bdi></h3>
       <details><summary>目标会话标识</summary><p>{preparation.conversationId}</p></details>
@@ -176,7 +181,7 @@ export function WorkspaceSearchDialog({ bridge, close, preparation }: {
         <h4 dir="auto">{referenceTitle(reference)}</h4><p className="hint">{referenceLocation(reference)}</p>
         <pre tabIndex={0} dir="auto">{referenceText(reference)}</pre>
         <div className="operation-actions"><button disabled={preparing} onClick={event => {
-          if (reference.kind === 'answer') { setAnswerSelection({ taskId: reference.source.taskId, reference }); return }
+          if (reference.kind === 'answer') { if (history.current) history.current.open = true; setAnswerSelection({ taskId: reference.source.taskId, reference }); return }
           choose(reference.kind === 'memory' ? { kind: 'memory', item: reference.item } : reference.kind === 'conversation'
             ? { kind: 'conversation', hit: reference.hit, source: reference.source } : { kind: 'knowledge', hit: reference.hit, excerpt: true }, event.currentTarget)
         }}>回查来源</button>

@@ -76,7 +76,7 @@ export function KnowledgeWebCapture({ bridge, enabled, visible, saved, open }: {
       onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || composing.current)) e.preventDefault() }}
       onSubmit={e => { e.preventDefault(); if (!composing.current) void fetch() }}>
       <label htmlFor="knowledge-web-url">公共网页网址</label>
-      <input id="knowledge-web-url" value={url} maxLength={2048} autoComplete="off" spellCheck={false} disabled={!enabled || busy || active || processing} onChange={e => setUrl(e.target.value)} />
+      <input id="knowledge-web-url" placeholder="https://" value={url} maxLength={2048} autoComplete="off" spellCheck={false} disabled={!enabled || busy || active || processing} onChange={e => setUrl(e.target.value)} />
       <button disabled={!enabled || busy || active || processing || !url.trim()}>获取并预览网页</button>
     </form>
     <p role="status">{busy ? '正在处理，请留意原生确认窗口…' : active ? '正在获取网页…' : operation?.state === 'CANCELLED' ? '网页获取已取消。' : notice}</p>
@@ -90,7 +90,7 @@ export function KnowledgeWebCapture({ bridge, enabled, visible, saved, open }: {
       {attempted && job?.state !== 'READY' && <button disabled={!enabled || busy} onClick={() => { void save(true) }}>检查保存结果</button>}
       {capture?.outcome === 'UNKNOWN' && <p role="status">保存结果尚未确认；只检查原请求，不会重复保存。</p>}
       {processing && <p role="status">摘录已接收，正在建立本地资料和检索索引…</p>}
-      {job?.state === 'READY' && <><p role="status">摘录已保存到本地资料。可在下方查找资料、提问，重开工作区后仍可使用。</p><button disabled={!enabled || busy} onClick={() => { void open(job.documentId) }}>打开已保存资料</button></>}
+      {job?.state === 'READY' && <><p role="status">摘录已保存到本地资料，可用于全文检索与知识问答，重开工作区后仍可使用。</p><button disabled={!enabled || busy} onClick={() => { void open(job.documentId) }}>打开已保存资料</button></>}
       {job && !processing && job.state !== 'READY' && <p role="alert">保存处理未完成：{job.state}{job.errorCode ? ` · ${job.errorCode}` : ''}。不会自动重新保存。</p>}
     </>}
     {confirm && result && <ConfirmationDialog title="保存网页摘录到本地资料？" confirmText="确认保存摘录" cancel={() => setConfirm(false)} confirm={() => { void save(false) }}>

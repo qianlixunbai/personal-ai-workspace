@@ -12,7 +12,7 @@ export function KnowledgeSearchScopePicker({ sources, current, disabled, change 
   const chosen = sources?.find(source => source.scope.documentId === current?.documentId)
   const source = (): KnowledgeSearchSource | null => available && current?.currentReadyRevision
     ? { scope: { documentId: current.documentId, sourceRevision: current.currentReadyRevision }, title: current.title } : null
-  return <div role="group" aria-label="资料范围">
+  return <div role="group" aria-label="资料范围" className="knowledge-scope">
     <p>{sources?.length === 1 ? `资料范围：${sources[0]!.title} · 源版本 ${sources[0]!.scope.sourceRevision}`
       : `检索范围：${sources === null ? '全部可用资料' : `已选择 ${sources.length} / ${maximumSearchSources} 份资料`}`}</p>
     <div className="conversation-actions">
@@ -29,7 +29,7 @@ export function KnowledgeSearchScopePicker({ sources, current, disabled, change 
       {item.unavailableReason && <p role="alert">{item.unavailableReason} 请从文档列表明确更新此项或移除；不会自动改用其他资料。</p>}
       <button type="button" aria-label={`移出检索范围：${item.title}`} disabled={disabled} onClick={() => change(sources.filter(value => value.scope.documentId !== item.scope.documentId))}>移除</button>
     </li>)}</ul>}
-    <p className="hint">从文档列表打开资料，再加入范围；每份固定到明确选择的版本。更新、归档或删除后须重新选择，不会自动改用其他版本或全部资料。可将清单用于逐份问答；下方单独问答的范围仍独立选择。</p>
+    <p className="hint">{available ? <>当前文档为 <bdi>{current.title}</bdi>，加入时使用已发布版本 {current.currentReadyRevision}。</> : '从文档列表选择一份使用中且有可用版本的资料，即可加入范围。'}每份资料固定版本，变更后需重新选择。清单可用于逐份问答，「知识问答」视图的范围需另选。</p>
     {sources?.length === 0 && <p>范围已清空。请加入资料，或明确选择“使用全部资料”后再检索。</p>}
   </div>
 }

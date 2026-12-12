@@ -10,6 +10,7 @@ import { MemoryDraftDuplicateCheck } from '../components/MemoryDraftDuplicateChe
 import { MemorySourceReview } from '../components/MemorySourceReview'
 import { MemoryUsageReview } from '../components/MemoryUsageReview'
 import { MemoryMergeReview } from '../components/MemoryMergeReview'
+import { Icon } from '../components/Icon'
 
 export type MemoryLeaveGuard = (leave: () => void) => void
 export type MemoryDraftReceiver = (draft: MemoryDraft, accepted: () => void, role: MemoryDraftSource) => boolean
@@ -77,16 +78,16 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
     signalQueue.current = signalQueue.current.catch(() => {}).then(() => {
       if (token !== generation.current) return
       return bridge.memoryEditorState(dirty)
-    }).catch(() => { if (token === generation.current && signal === signalGeneration.current) setError('原生未保存状态保护未能确认。请保持窗口打开并显式 Save 或丢弃修改。') })
+    }).catch(() => { if (token === generation.current && signal === signalGeneration.current) setError('无法确认未保存的修改是否受到保护。请保持窗口打开，手动保存或丢弃修改。') })
   }, [bridge, dirty])
   const requestDiscard = (action: () => void, reload = false) => {
     if (actionLock.current || confirmation) return
     if (!dirty) { action(); return }
-    setConfirmation({ title: reload ? '重新加载 Memory？' : '丢弃未保存的修改？',
-      text: reload ? 'Reload 将丢弃本地未保存的修改，并读取 Runtime 最新版本。' : '继续将丢弃本地未保存的修改。', confirmText: '丢弃并继续', action })
+    setConfirmation({ title: reload ? '重新加载记忆？' : '丢弃未保存的修改？',
+      text: reload ? '重新加载将丢弃未保存的修改，并读取最新版本。' : '继续将丢弃本地未保存的修改。', confirmText: '丢弃并继续', action })
   }
   useEffect(() => registerLeave(leave => requestDiscard(() => {
-    loadEditor(null); setNotice('已丢弃本地修改。'); leave()
+    loadEditor(null); setNotice(dirty ? '已丢弃本地修改。' : ''); leave()
   })), [registerLeave, dirty, confirmation, busy])
   useEffect(() => registerDraft?.((incoming, accepted, role) => {
     if (!enabled || actionLock.current || confirmation) return false
@@ -125,7 +126,7 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
   const refresh = async (view = queryRef.current, related = relatedRef.current) => {
     const token = generation.current
     setError('')
-    try { if (await fetchList(view, related) && token === generation.current) setNotice('列表已刷新；编辑器中的修改保持原样。') }
+    try { if (await fetchList(view, related) && token === generation.current) setNotice(dirty ? '列表已刷新，编辑器中的修改保持原样。' : '') }
     catch (problem) { if (token === generation.current) setError(message(problem)) }
   }
   useEffect(() => bridge.onSession(() => {
@@ -166,7 +167,7 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
     const token = generation.current
     const item = await bridge.getMemory(id)
     if (token !== generation.current) return
-    loadEditor(item); setNotice('已加载 Runtime 保存的 Memory。'); focusNext.current = 'editor'
+    loadEditor(item); setNotice('已打开所选记忆。'); focusNext.current = 'editor'
   }, false, id === loaded?.id) }
   const chooseRevisionTarget = (metadata: MemoryMetadata) => {
     if (!revisionReview || actionLock.current || blocked || metadata.status !== 'ACTIVE') return
@@ -270,21 +271,21 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
     const token = generation.current
     const item = loaded ? await bridge.updateMemory(loaded.id, loaded.revision, draft) : await bridge.createMemory(draft)
     if (token !== generation.current) return
-    loadEditor(item); setNotice('Memory 已保存。'); await refreshAfterMutation(); focusNext.current = 'editor'
+    loadEditor(item); setNotice('记忆已保存。'); await refreshAfterMutation(); focusNext.current = 'editor'
   }, true) }
   const lifecycle = () => { if (!loaded || blocked) return; void run(async () => {
     const token = generation.current
     const item = loaded.status === 'ACTIVE' ? await bridge.archiveMemory(loaded.id, loaded.revision) : await bridge.restoreMemory(loaded.id, loaded.revision)
     if (token !== generation.current) return
     if (dirty) setLoaded(item); else loadEditor(item)
-    setNotice('Memory 状态已更新。' + (dirty ? '本地修改仍未保存。' : '')); await refreshAfterMutation(); focusNext.current = 'editor'
+    setNotice('记忆状态已更新。' + (dirty ? '本地修改仍未保存。' : '')); await refreshAfterMutation(); focusNext.current = 'editor'
   }, true) }
   const remove = () => { if (!loaded || blocked || actionLock.current) return
-    setConfirmation({ title: '永久删除 Memory？', confirmText: '永久删除', text: '此 Memory 将不再出现在后续搜索或选择中。当前 Workspace 内删除不可撤销；不保证磁盘取证级擦除。' + (dirty ? '未保存的修改也将丢弃。' : ''), action: () => { void run(async () => {
+    setConfirmation({ title: '永久删除记忆？', confirmText: '永久删除', text: '此记忆将不再出现在后续搜索或选择中。当前工作区内删除不可撤销，也不保证磁盘取证级擦除。' + (dirty ? '未保存的修改也将丢弃。' : ''), action: () => { void run(async () => {
       const token = generation.current
       await bridge.deleteMemory(loaded.id, loaded.revision)
       if (token !== generation.current) return
-      loadEditor(null); setNotice('Memory 已删除。'); await refreshAfterMutation(); focusNext.current = 'new'
+      loadEditor(null); setNotice('记忆已删除。'); await refreshAfterMutation(); focusNext.current = 'new'
     }, true) } })
   }
   const searchNow = (related = false) => {
@@ -294,45 +295,54 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
   }
   const disabled = !enabled || busy
   return <div className="memory-page">
-    <div className="card-heading memory-toolbar"><p className="hint">手动保存 · 明确选择 · 无自动记忆</p><div>
-      <button className="secondary" disabled={disabled} onClick={openBackup}>备份与恢复…</button>{' '}
-    </div></div>
     <div className="memory-layout">
-      <section className="card memory-list" aria-labelledby="memory-list-title"><div className="card-heading"><h2 id="memory-list-title">我的记忆</h2><button type="button" disabled={disabled || listLoading} onClick={() => { void refresh() }}>刷新</button></div>
+      <section className="card memory-list" aria-labelledby="memory-list-title"><div className="card-heading"><h2 id="memory-list-title">我的记忆</h2>
+        <button className="library-refresh" type="button" disabled={disabled || listLoading} onClick={() => { void refresh() }}><Icon name="refresh" />刷新</button></div>
         <form onSubmit={event => { event.preventDefault(); if (!disabled && !listLoading) searchNow(relatedRef.current) }}>
-          <label className="sr-only" htmlFor="memory-search">搜索记忆</label><input id="memory-search" placeholder="搜索标题和正文" aria-describedby="memory-search-help" value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} autoComplete="off"
+          <label className="sr-only" htmlFor="memory-search">搜索记忆</label><input id="memory-search" placeholder="搜索标题和正文…" aria-describedby="memory-search-help" value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} autoComplete="off"
             onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault() }} />
-          <div className="operation-actions"><button type="button" disabled={disabled || listLoading} onClick={() => searchNow()}>搜索</button>
-            <button type="button" disabled={disabled || listLoading || query.status !== 'ACTIVE' || !search.trim()} onClick={() => searchNow(true)}>查找相关记忆</button></div>
+          <button type="button" disabled={disabled || listLoading} onClick={() => searchNow()}><Icon name="search" />搜索</button>
         </form>
         <div className="memory-filters"><label htmlFor="memory-status">状态<select id="memory-status" value={query.status} disabled={disabled || listLoading || !!revisionReview} onChange={event => { void refresh({ ...queryRef.current, status: event.target.value as MemoryStatus, page: 0 }) }}>
           <option value="ACTIVE">使用中</option><option value="ARCHIVED">已归档</option></select></label>
           <label htmlFor="memory-filter-type">类型<select id="memory-filter-type" value={query.type ?? 'ALL'} disabled={disabled || listLoading} onChange={event => { void refresh({ ...queryRef.current, type: event.target.value === 'ALL' ? null : event.target.value as MemoryType, page: 0 }) }}>
             <option value="ALL">全部</option><option value="PREFERENCE">个人偏好</option><option value="PROJECT_NOTE">项目笔记</option></select></label></div>
+        <div className="memory-scope">
+          <button type="button" disabled={disabled || listLoading || query.status !== 'ACTIVE' || !search.trim()} onClick={() => searchNow(true)}><Icon name="filter" />查找相关记忆</button>
+          {(search || query.query || query.type) && <button disabled={disabled || listLoading} onClick={() => {
+            setSearch(''); void refresh({ ...queryRef.current, query: '', type: null, page: 0 }, false)
+          }}>清除筛选</button>}
+        </div>
         <p id="memory-search-help" className="hint">{relatedSearch
-          ? '相关查找：仅使用中记录，按词语匹配排序，并非语义判断；不会自动选用记忆。最多显示前 20 条，请细化关键词或筛选类型。'
-          : '搜索标题和正文，匹配完整原文片段，区分大小写。相关查找只用于使用中的记忆。'}</p>
-        <ul tabIndex={0} aria-label="Memory list" aria-busy={listLoading}>{list?.items.map(item => <li key={item.id}><button id={`memory-select-${item.id}`} className="memory-select" aria-label={`${item.title} ${item.type} ${item.status} Revision ${item.revision} ${item.updatedAt}`} aria-pressed={loaded?.id === item.id || revisionReview?.target?.id === item.id} disabled={disabled || listLoading || !!revisionReview && item.status !== 'ACTIVE'}
-          onClick={() => { if (revisionReview) chooseRevisionTarget(item); else if (loaded?.id !== item.id) requestDiscard(() => get(item.id)) }}>{item.title}<span>{item.type === 'PREFERENCE' ? '个人偏好' : '项目笔记'} · 版本 {item.revision}</span><span>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</span></button>
+          ? '按词语匹配使用中的记忆，最多显示前 20 条。不判断语义，也不会自动选用。'
+          : '按连续原文搜索，区分大小写。仅使用中的记忆支持相关查找。'}</p>
+        <div className="memory-result-count" role="status">{listLoading ? '正在查找…' : list && <>
+          {query.query && <bdi title={query.query}>{query.query}</bdi>}<span>{relatedSearch ? `相关结果 ${list.items.length} / ${list.total}` : `共 ${list.total} 条`}</span>
+        </>}</div>
+        <ul key={`${query.status}-${query.type}-${query.page}-${query.query}-${relatedSearch}`} tabIndex={0} aria-label="Memory list" aria-busy={listLoading}>{list?.items.map(item => <li key={item.id}><button id={`memory-select-${item.id}`} title={item.title} className="memory-select" aria-label={`${item.title} ${item.type} ${item.status} Revision ${item.revision} ${item.updatedAt}`} aria-pressed={loaded?.id === item.id || revisionReview?.target?.id === item.id} disabled={disabled || listLoading || !!revisionReview && item.status !== 'ACTIVE'}
+          onClick={() => { if (revisionReview) chooseRevisionTarget(item); else if (loaded?.id !== item.id) requestDiscard(() => get(item.id)) }}>
+            <bdi>{item.title}</bdi><span data-type={item.type}><Icon name={item.type === 'PREFERENCE' ? 'settings' : 'book'} />{item.type === 'PREFERENCE' ? '个人偏好' : '项目笔记'} · 版本 {item.revision}</span>
+            <time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleDateString('zh-CN')}</time></button>
           <button type="button" className="memory-preview-toggle" disabled={disabled || listLoading} aria-expanded={previewId === item.id}
             aria-describedby={`memory-select-${item.id}`} aria-controls={previewId === item.id ? `memory-preview-${item.id}` : undefined}
             onClick={() => setPreviewId(current => current === item.id ? null : item.id)}>{previewId === item.id ? '收起预览' : '预览正文'}</button>
           {previewId === item.id && visible && enabled && !listLoading && <MemoryPreview bridge={bridge} metadata={item} query={relatedSearch ? '' : query.query} />}
         </li>)}</ul>
-        {!listLoading && list?.total === 0 && <p className="empty-state">{relatedSearch ? '没有词语匹配，可换关键词或用原文搜索；不代表没有相关记忆。' : '没有找到记忆。可在右侧手动保存偏好或项目笔记。'}</p>}
-        {relatedSearch ? <p aria-live="polite">相关结果 {list?.items.length ?? 0} / {list?.total ?? 0}{!listLoading && list && list.total > 20 && ' · 仅显示前 20 条'}</p>
-        : <div className="pagination" aria-label="Memory pagination"><button disabled={disabled || listLoading || !list || list.page === 0} onClick={() => { void refresh({ ...queryRef.current, page: query.page - 1 }) }}>上一页</button>
+        {!listLoading && list?.total === 0 && <div className="library-blank"><Icon name="memory" /><p>{relatedSearch ? '没有词语匹配，试试其他关键词或原文搜索。' : query.query || query.type ? '没有匹配的记忆，试试清除筛选。' : query.status === 'ARCHIVED' ? '还没有归档的记忆' : '保存的偏好与项目笔记会出现在这里'}</p></div>}
+        {!relatedSearch && list && list.total > 20 && <div className="pagination" aria-label="Memory pagination"><button disabled={disabled || listLoading || list.page === 0} onClick={() => { void refresh({ ...queryRef.current, page: query.page - 1 }) }}>上一页</button>
           <span>{query.page + 1} / {Math.max(1, Math.ceil((list?.total ?? 0) / 20))} · {list?.total ?? 0}</span>
           <button disabled={disabled || listLoading || !list || (list.page + 1) * 20 >= list.total} onClick={() => { void refresh({ ...queryRef.current, page: query.page + 1 }) }}>下一页</button></div>}
+        <button className="memory-backup" disabled={disabled} onClick={openBackup}><Icon name="shield" />备份与恢复…<Icon name="chevron" /></button>
       </section>
-      <section className="card memory-editor" aria-labelledby="memory-editor-title"><div className="card-heading"><h2 id="memory-editor-title">{loaded ? '编辑记忆' : revisionReview ? '修订已有记忆' : '新记忆'}</h2><button ref={newButton} disabled={disabled || !!revisionReview} onClick={() => requestDiscard(() => { loadEditor(null); setNotice('点击保存后才会创建记忆。'); editor.current?.focus() })}>新建</button></div>
+      <section className="card memory-editor" aria-labelledby="memory-editor-title"><div className="card-heading">
+        <h2 id="memory-editor-title">{loaded ? '编辑记忆' : revisionReview ? '修订已有记忆' : '新记忆'}</h2>
+        <p className="memory-state" data-changed={dirty || blocked} aria-live="polite">{loaded ? `${loaded.status === 'ACTIVE' ? '使用中' : '已归档'} · 版本 ${loaded.revision}` : '草稿'}{dirty && ' · 未保存'}{stale && ' · 已变更，请核对最新内容'}{missing && ' · 已不存在'}{unknown && ' · 操作结果待确认'}</p>
+        <button ref={newButton} disabled={disabled || !!revisionReview} onClick={() => requestDiscard(() => { loadEditor(null); setNotice('点击保存后才会创建记忆。'); editor.current?.focus() })}><Icon name="plus" />新建</button></div>
+        {!loaded && !fromSource && !revisionReview && <p className="memory-guide"><Icon name="shield" />记忆由你手动保存。提问时只会引用你明确选择的记忆。</p>}
         {fromSource === 'KNOWLEDGE' ? <p className="hint">已填入你选中的资料原文和出处，尚未保存。请填写标题、核对并编辑内容，再点击保存。出处是可编辑的文字记录，可以主动按记录回查，但不会自动同步资料更新或建立受信引用关联；此内容仍需你核实。</p>
           : fromSource && <p className="hint">已从来源填入草稿；尚未保存，请检查内容。助手回复可能不准确，请审阅后再保存。来源角色仅用于本次草稿审阅；保存后标记为由你确认保存（MANUAL）。正文中的出处只是可编辑定位文字，不建立受信的会话、问答或引用关联。</p>}
         {fromSource && fromSource !== 'KNOWLEDGE' && !loaded && <MemoryCandidatePanel key={candidateEpoch} bridge={bridge} enabled={enabled && visible && !busy && !confirmation && !blocked} draft={draft} role={fromSource}
           apply={candidate => { if (blocked || actionLock.current) return; loadEditor(null); setDraft(candidate); setNotice('已采用模型候选，尚未保存。请检查内容后点击保存。' + (fromSource === 'ASSISTANT' ? '来源为助手回复，未经核实。' : '')); editor.current?.focus() }} />}
-        {!loaded && !fromSource && !revisionReview && <div className="operation-actions">
-          <button disabled={disabled || blocked || listLoading || !validDraft(draft)} onClick={beginRevision}>用此草稿修订已有记忆</button>
-        </div>}
         {revisionReview && <section className="memory-revision-review" aria-label="修订目标审核">
           <p>从左侧选择一条使用中的记忆。当前草稿将完整替换它的类型、标题和正文，请对照旧内容后确认。</p>
           {revisionReview.target && <>
@@ -344,8 +354,7 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
           <div className="operation-actions"><button disabled={disabled || blocked || !revisionReview.target} onClick={adoptRevision}>采用修订到编辑器</button>
             <button disabled={disabled} onClick={() => { revisionGeneration.current++; setRevisionReview(null); setError(''); setNotice('已取消选择修订目标，原草稿保留。'); focusNext.current = 'editor' }}>取消选择修订目标</button></div>
         </section>}
-        <p className="memory-state" aria-live="polite">{loaded ? `${loaded.status === 'ACTIVE' ? '使用中' : '已归档'} · 版本 ${loaded.revision}` : '尚未保存'}{dirty && ' · 未保存'}{stale && ' · 已变更，请核对最新内容'}{missing && ' · 已不存在'}{unknown && ' · 操作结果待确认'}</p>
-        {loaded && <p className="hint">保存方式：由你确认保存（MANUAL），不代表内容已经核实。草稿来源角色不会持久保存；正文中的出处仅为可编辑定位文字，不建立受信的会话、问答或引用关联。</p>}
+        {loaded && <p className="hint">手动保存的内容尚需核实。系统不保留草稿来源角色，正文中的出处可编辑，仅供定位，无法证明来源。</p>}
         {stale && <p className="error">Memory 已被其他客户端修改。可“对照最新”，准备三方合并或手工合并后继续编辑；重新加载会丢弃修改。</p>}
         {missing && <p className="error">原记录当前不存在。草稿保持原样。{unknown ? '此前的写入结果仍待确认，不能据此另存。' : '可选择“保留草稿，另存为新记忆”，再点击保存创建新记录；原记录不会恢复。'}</p>}
         {unknown && <p className="error">无法确认操作是否已提交。不会自动重试。请刷新检查列表，再重新加载；新建结果不明时请先检查，再新建。</p>}
@@ -360,27 +369,33 @@ export function MemoryPage({ bridge, enabled, visible, registerLeave, registerDr
         </section>}
         <div className="memory-fields"><div><label htmlFor="memory-editor-type">记忆类型</label><select id="memory-editor-type" value={draft.type} disabled={disabled || !!revisionReview} onChange={event => setDraft(previous => ({ ...previous, type: event.target.value as MemoryType }))}>
           <option value="PREFERENCE">个人偏好</option><option value="PROJECT_NOTE">项目笔记</option></select></div>
-          <div><label htmlFor="memory-title">记忆标题</label><input ref={editor} id="memory-title" value={draft.title} disabled={disabled || !!revisionReview} autoComplete="off" onChange={event => setDraft(previous => ({ ...previous, title: event.target.value }))} />
-            <p className="hint">{[...draft.title].length} / 160 字符</p></div></div>
-        <label htmlFor="memory-content">记忆内容</label><textarea id="memory-content" value={draft.content} readOnly={disabled || !!revisionReview} autoComplete="off" spellCheck={false} onChange={event => setDraft(previous => ({ ...previous, content: event.target.value }))} />
-        <p className="hint">{[...draft.content].length} / 2000 字符 · 手动保存</p>
-        <MemorySourceReview key={candidateEpoch} bridge={bridge} content={draft.content} enabled={enabled && visible && !busy && !confirmation && !revisionReview} />
-        {loaded && <MemoryUsageReview key={`${loaded.id}:${loaded.revision}`} bridge={bridge} memory={loaded} enabled={enabled && visible && !busy && !confirmation && !revisionReview} />}
+          <div><div className="memory-field-label"><label htmlFor="memory-title">记忆标题</label><span>{[...draft.title].length} / 160</span></div>
+            <input ref={editor} id="memory-title" value={draft.title} placeholder="用一句话概括这条记忆" disabled={disabled || !!revisionReview} autoComplete="off" onChange={event => setDraft(previous => ({ ...previous, title: event.target.value }))} /></div></div>
+        <div className="memory-field-label"><label htmlFor="memory-content">记忆内容</label><span>{draft.content.length} / 2000 UTF-16</span></div>
+        <textarea id="memory-content" value={draft.content} readOnly={disabled || !!revisionReview} autoComplete="off" spellCheck={false}
+          placeholder={draft.type === 'PREFERENCE' ? '写下你的偏好，例如希望助手怎样组织回答…' : '写下项目背景、关键决策，或以后需要引用的细节…'}
+          onChange={event => setDraft(previous => ({ ...previous, content: event.target.value }))} />
         {fromSource && !validContent(draft.content) && <p role="alert" className="error">来源原文已完整保留，但不符合 Memory 正文限制（2000 UTF-16 单位、8192 UTF-8 字节及有效 Unicode，且不能为空）。请修改至合法内容后保存。</p>}
         {!loaded && !revisionReview && validContent(draft.content) && <MemoryDraftDuplicateCheck key={`draft-duplicates-${candidateEpoch}`} bridge={bridge}
           enabled={enabled && visible && !busy && !confirmation && !blocked} content={draft.content}
           openMemory={id => requestDiscard(() => get(id))} />}
-        <div className="operation-actions"><button className="primary" disabled={disabled || !!revisionReview || blocked || !dirty || !validDraft(draft)} onClick={save}>保存</button>
-          <button disabled={disabled || blocked || !loaded} onClick={lifecycle}>{loaded?.status === 'ARCHIVED' ? '恢复' : '归档'}</button>
-          <button className="destructive" disabled={disabled || blocked || !loaded} onClick={remove}>删除</button>
-          <button disabled={disabled || !loaded || missing} onClick={() => { if (loaded) requestDiscard(() => get(loaded.id), true) }}>重新加载</button>
-          {loaded && <button disabled={disabled} onClick={reviewCurrent}>对照最新</button>}
+        <div className="operation-actions memory-save"><button className="primary" disabled={disabled || !!revisionReview || blocked || !dirty || !validDraft(draft)} onClick={save}><Icon name="check" />保存</button>
+          {!loaded && !fromSource && !revisionReview && <button disabled={disabled || blocked || listLoading || !validDraft(draft)} onClick={beginRevision}>用此草稿修订已有记忆</button>}
+          {loaded && <>
+            <button disabled={disabled} onClick={reviewCurrent}><Icon name="history" />对照最新</button>
+            <button disabled={disabled || missing} onClick={() => requestDiscard(() => get(loaded.id), true)}>重新加载</button>
+            <button disabled={disabled || blocked} onClick={lifecycle}>{loaded.status === 'ARCHIVED' ? '恢复' : '归档'}</button>
+            <button className="destructive" disabled={disabled || blocked} onClick={remove}>删除</button>
+          </>}
           {loaded && missing && !unknown && <button disabled={disabled} onClick={recoverDraftAsNew}>保留草稿，另存为新记忆</button>}</div>
+        {dirty && !validDraft(draft) && <p className="hint">请填写标题和正文，检查字符与长度限制。原文不会被截断。</p>}
+        {error && <p role="alert" className="error">{error}</p>}<p role="status">{notice}</p>
+        <MemorySourceReview key={candidateEpoch} bridge={bridge} content={draft.content} enabled={enabled && visible && !busy && !confirmation && !revisionReview} />
+        {loaded && <MemoryUsageReview key={`${loaded.id}:${loaded.revision}`} bridge={bridge} memory={loaded} enabled={enabled && visible && !busy && !confirmation && !revisionReview} />}
         <details className="input-details"><summary>输入限制</summary><p className="hint">正文 {draft.content.length} / 2000 UTF-16 单位 · {new TextEncoder().encode(draft.content).length} / 8192 UTF-8 字节。不自动保存。</p></details>
-        {dirty && !validDraft(draft) && <p className="hint">标题和正文不能为空，并须符合以上 Unicode 与长度限制；原文不会被截断。</p>}
         {loaded && <details className="input-details"><summary>记录详情</summary><dl className="memory-metadata"><div><dt>ID</dt><dd>{loaded.id}</dd></div><div><dt>创建时间</dt><dd>{loaded.createdAt}</dd></div><div><dt>更新时间</dt><dd>{loaded.updatedAt}</dd></div></dl></details>}
       </section>
-    </div>{error && <p role="alert" className="error">{error}</p>}<p role="status">{notice}</p>
+    </div>
     {confirmation && createPortal(<ConfirmationDialog title={confirmation.title} confirmText={confirmation.confirmText} cancel={() => setConfirmation(null)} confirm={() => { const action = confirmation.action; setConfirmation(null); action() }}><p>{confirmation.text}</p></ConfirmationDialog>, document.body)}
   </div>
 }
