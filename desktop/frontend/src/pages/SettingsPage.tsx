@@ -71,7 +71,7 @@ export function SettingsPage({ bridge, status, busy, open, refresh, onRuntimeUnc
     </div>
     <section hidden={section !== 'maintenance-title'} className="card" aria-labelledby="maintenance-title"><h2 id="maintenance-title" tabIndex={-1}>备份与恢复</h2>
       <h3>开发工作区 · Profile</h3>
-      <p>切换工作区请使用系统托盘。要创建加密备份或恢复到独立的新工作区，请先退出工作区，再通过开发版选择器进入“备份与恢复维护”。</p>
+      <p>当前稳定基线尚未开放完整 Profile 的加密备份与恢复。下方各项仅处理所列资料。切换工作区请使用系统托盘。</p>
       <h3>按内容导出或恢复</h3><p className="hint backup-warning">备份包含明文个人内容，请妥善保管。恢复前请在原生窗口核对范围和目标位置。</p><div className="maintenance-list">{maintenance.map(entry => <article className="maintenance-row" key={entry.method}>
       <div><h3>{entry.title}</h3><p>{entry.description}</p></div><button className="secondary" onClick={() => open(entry.method)} disabled={busy || !status?.nativeEntries.includes(entry.method)}>打开<span className="sr-only"> {entry.title}</span></button>
     </article>)}</div></section>
